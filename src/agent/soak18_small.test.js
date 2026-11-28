@@ -184,7 +184,15 @@ test('S18c dl:2147: a craft whose result was thrown (craftResultDropped) or had 
     const needs = { recipeId: null, requiresTable: false, ready: true, inputs: [], how: 'from your pyrotech_compat:rock_igneous:2 rocks' };
     const { cobbleRecipes } = await import('./library/cobble.js');
     const rhy = cobbleRecipes().find(c => /rock_igneous:2$/.test(c.rock));
-    w.bot.craft = cobbleCraft(w, []);
+    // Soak 19 B: with no room the craft is now refused before it (soak19_craft_room.test.js). The thrown text is kept for a
+    // craft the server throws although the client saw room: one slot free here, and the server throws the result anyway.
+    w.bot.inventory.slots[44] = null;
+    w.bot.craft = () => Promise.resolve().then(() => {
+        const s = w.bot.inventory.slots.find(x => x && x.name === 'pyrotech_compat:rock_igneous' && x.metadata === 2);
+        s.count -= 4;
+        w.bot.inventory.slots[44] = { ...s, name: 'cobblestone', type: w.bot.registry.itemsByName.cobblestone.id, count: 1, metadata: 0, slot: 44 }; // the slot filled meanwhile
+        w.bot.emit('craftResultDropped', { name: 'undergroundbiomes:igneous_cobble', metadata: 2, count: 1, thrown: 1, position: w.bot.entity.position.floored() });
+    });
     const r = await (async () => { const n0 = w.bot.output.length; const ok = await skills.craftByFill(w.bot, rhy.gives, 1, { ...needs, recipeId: rhy.recipeId }); return { ok, said: w.bot.output.slice(n0) }; })();
     assert.equal(r.ok, false);
     assert.match(r.said, /Could not craft undergroundbiomes:igneous_cobble:2: the craft made it, but your inventory is full \(no free slot, no undergroundbiomes:igneous_cobble:2 stack with room\), so 1 undergroundbiomes:igneous_cobble was thrown on the ground at 0, 64, 0: free a slot/, r.said);
@@ -280,8 +288,11 @@ test('#688 review 2: per stack, the off hand left out: 4 in a slot + 1 in the of
 
 test('#688 review 2: after the one craft that frees a slot, the cobble\'s own stack has room: the rest of that kind as usual; 4 + 4 is refused (which stack the craft takes is not known)', async (t) => {
     quiet(t);
+    // Soak 19 B (changed on purpose): 4 + 4 is merged first (one stack of 8, a slot free), so both are crafted; with no
+    // merge it was refused (4 left could fill both stacks).
     const four = fullWith(t, [['pyrotech_compat:rock_igneous', 4, 6], ['pyrotech_compat:rock_igneous', 4, 6]]);
-    assert.equal((await skills.craftRecipeResult(four.w.bot, 'cobblestone', 2)).code, 'no-room', '8 rocks in 2 stacks: 4 left could fill both');
+    assert.equal((await skills.craftRecipeResult(four.w.bot, 'cobblestone', 2)).ok, true, four.w.bot.output);
+    assert.deepEqual(four.crafted, ['undergroundbiomes:igneous_cobble:6', 'undergroundbiomes:igneous_cobble:6']);
     assert.deepEqual(four.dropped, []);
     const ones = [['pyrotech_compat:rock_igneous', 1, 6], ['pyrotech_compat:rock_igneous', 1, 6], ['pyrotech_compat:rock_igneous', 1, 6], ['pyrotech_compat:rock_igneous', 1, 6]];
     const { w, crafted, dropped } = fullWith(t, [['pyrotech_compat:rock_igneous', 4, 6], ...ones]); // 8 in 5 stacks: the first craft empties one
@@ -296,7 +307,8 @@ test('#688 review 3: a partial result says how many more need a free slot first'
     assert.equal(await skills.craftRecipe(w.bot, 'cobblestone', 3), true, w.bot.output);
     assert.deepEqual(crafted, ['undergroundbiomes:igneous_cobble:6']);
     assert.deepEqual(dropped, []);
-    assert.match(w.bot.output, /Made 1 of 3 cobblestone; 1 more need a free slot first \(your inventory is full\): free a slot \(!discard something you do not need\), then craft again\./);
+    // #688 nits (soak 19 B, changed on purpose): "1 more needs", and the craft the rocks could not make is said too.
+    assert.match(w.bot.output, /Made 1 of 3 cobblestone; 1 more needs a free slot first \(your inventory is full\): free a slot \(!discard something you do not need\), then craft again; 1 more needs 4 rocks of one kind/);
 });
 
 test('#688 review 4: the profile\'s craft example has the new "what to get first" text', async () => {

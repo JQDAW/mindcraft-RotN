@@ -692,7 +692,14 @@ export async function craftMore(bot, what, short, craft, { spare = false, why = 
                 if (n <= 0) continue;
                 const gives = formatName(botName(r.gives.name), r.gives.meta ?? 0);
                 log(bot, `${why ?? (spare ? `Keeping ${left} dirt for repairs` : `The shelter needs ${left} more blocks`)}: making ${n} ${gives} from your ${botName(r.name)} (${r.per} each).`);
-                await craft(bot, gives, n);
+                const failSeen = bot.rotnFail;
+                const ok = await craft(bot, gives, n);
+                // Soak 19 (B, 15:28:24-25, 15:28:41-42, 15:42:08-09: 13 dirt thrown): craftRecipe now refuses a craft whose
+                // result would be thrown (no-room); said in the journal, and no other pile kind is tried (no room either).
+                if (!ok && bot.rotnFail && bot.rotnFail !== failSeen && bot.rotnFail.code === 'no-room') {
+                    console.log(`[shelter] inventory full: not crafting ${n} ${gives} from piles (it would be thrown on the ground); building with the blocks held`);
+                    break;
+                }
                 left -= n;
                 if (left <= 0) break;
             }

@@ -51,3 +51,74 @@ export function noRoomWhy(bot, itemName, drops = []) {
         return `your inventory is full (no free slot, no ${itemName} stack with room), so the result had nowhere to go: free a slot first (!discard something you do not need)`;
     return null;
 }
+
+/** The inventory's own stacks matching `name` (bot.inventory.items(): 9-44, never the off hand; #688 review 2). */
+const inventoryStacks = (bot, name) => (bot?.inventory?.items?.() ?? []).filter(s => s && itemMatches(s, name));
+
+/**
+ * Soak 19 (B), #688's rule for any craft: whether one craft that takes `per` of each ingredient ({name: per}) must
+ * empty one of an ingredient's inventory stacks, wherever the craft takes them from: the items left are fewer than
+ * its stacks (4 in one stack; 2 + 2; never 70 in one, nor 4 + 66). That emptied slot is where the result goes.
+ */
+export function craftEmptiesStack(bot, ingredients) {
+    return Object.entries(ingredients ?? {}).some(([name, per]) => {
+        const stacks = inventoryStacks(bot, name);
+        const held = stacks.reduce((k, s) => k + (s.count ?? 0), 0);
+        return per > 0 && stacks.length > 0 && held >= per && held - per < stacks.length;
+    });
+}
+
+/** Two part stacks of one item (same kind, variant and NBT) that fit in one stack by the client registry's size. */
+export function mergePair(bot) {
+    const slots = bot?.inventory?.slots ?? [];
+    const seen = new Map();
+    for (let i = inv.SLOTS.USABLE_FROM; i <= inv.SLOTS.USABLE_TO; i++) {
+        const s = slots[i];
+        if (!s) continue;
+        // The client registry's stack size: never above the server's (StackUp only raises it), so the merge fits there too.
+        const max = bot?.registry?.items?.[s.type]?.stackSize ?? s.stackSize ?? 64;
+        if (max <= 1 || s.count >= max) continue;
+        const key = `${s.type}:${s.metadata ?? 0}:${JSON.stringify(s.nbt ?? null)}`;
+        const other = seen.get(key);
+        // The smaller stack moves onto the larger (fewer items on the cursor).
+        if (other && other.count + s.count <= max) return other.count <= s.count ? { from: other, to: s, max } : { from: s, to: other, max };
+        if (!other || s.count < other.count) seen.set(key, s);
+    }
+    return null;
+}
+
+/**
+ * Soak 19 (B, the lead's answer 4): free one slot with no loss: one pair (mergePair) moved together (bot.moveSlotItem,
+ * guarded: a rejected click resyncs and is tried once more), then checked: a free slot now. One "[inventory]" line.
+ * Returns whether a slot is free after it.
+ */
+export async function freeSlotByMerge(bot) {
+    const pair = mergePair(bot);
+    if (!pair || typeof bot?.moveSlotItem !== 'function') return false;
+    const { from, to } = pair;
+    const what = `${from.count} ${from.name}${from.metadata ? `:${from.metadata}` : ''} from slot ${from.slot} onto the ${to.count} in slot ${to.slot}`;
+    try {
+        await bot.moveSlotItem(from.slot, to.slot);
+    } catch (err) {
+        console.log(`[inventory] full: the merge of ${what} failed (${err?.message ?? err})`);
+        return false;
+    }
+    const ok = !inventoryFull(bot);
+    console.log(`[inventory] full: merged ${what}${ok ? ': a slot is free' : ', but no slot is free after it'}`);
+    return ok;
+}
+
+/**
+ * Soak 19 (B, the lead's answers 3 and 4): before a craft of `name`, with the inventory full and no stack of it with
+ * room: (1) a merge frees a slot; else (2) one craft that must empty an ingredient's stack; else (3) none (it would be
+ * thrown on the ground; no junk is tossed). 'room', 'one' or 'none'.
+ */
+export async function makeCraftRoom(bot, name, ingredients) {
+    if (resultHasRoom(bot, name)) return 'room';
+    if (await freeSlotByMerge(bot) && resultHasRoom(bot, name)) return 'room';
+    return craftEmptiesStack(bot, ingredients) ? 'one' : 'none';
+}
+
+/** Soak 19 (B): why a craft is not made with no room (code no-room), after "Could not craft <name>: ". */
+export const noRoomText = (name) => `your inventory is full (no free slot, no ${name} stack with room), and no stack would empty, `
+    + 'so the result would be thrown on the ground: free a slot first (!discard something you do not need), then craft again';
