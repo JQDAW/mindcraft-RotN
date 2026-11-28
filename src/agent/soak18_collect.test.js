@@ -16,7 +16,7 @@ import { DROP_WAIT } from './library/drop_wait.js';
 // Soak 19 C: these tests are about the free misses (their counts and time cap), not the drop wait after a by-hand break
 // that gave nothing (DROP_WAIT, 1000 ms live; soak19_drop_wait.test.js): short here, so the scaled time caps hold.
 const SAVED_DROP_WAIT = { ...DROP_WAIT };
-Object.assign(DROP_WAIT, { spawnMs: 20, pickupMs: 20 });
+Object.assign(DROP_WAIT, { spawnMs: 20, lowSpawnMs: 20, pickupMs: 20 });
 process.on('exit', () => Object.assign(DROP_WAIT, SAVED_DROP_WAIT));
 
 const quiet = (t) => { t.mock.method(console, 'log', () => {}); t.mock.method(console, 'warn', () => {}); };

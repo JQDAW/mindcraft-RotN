@@ -9,8 +9,13 @@
 // end on the held count rising (not on the entity going), name the case of a collect with the count not risen yet, and
 // send no window click inside the wait.
 
-/** spawnMs: the wait for the drop (or the count) after the dig; pickupMs: then for the count; near: from the cell's centre. */
-export const DROP_WAIT = { spawnMs: 1000, pickupMs: 1000, pollMs: 50, near: 1.5 };
+/**
+ * spawnMs: the wait for the drop (or the count) after the dig; pickupMs: then for the count; near: from the cell's centre.
+ * lowSpawnMs (the lead): the spawn wait for a block whose world rule can give nothing (countRange min 0: grass tinder, a
+ * dead bush, leaves' sticks): a rare-drop collect may break up to 60 empties, and the spawn comes about one round trip
+ * after the STOP (net-forge). A drop that shows still gets the whole pickupMs.
+ */
+export const DROP_WAIT = { spawnMs: 1000, lowSpawnMs: 300, pickupMs: 1000, pollMs: 50, near: 1.5 };
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const at = (p) => `${p.x}, ${p.y}, ${p.z}`;
@@ -22,7 +27,7 @@ const at = (p) => `${p.x}, ${p.y}, ${p.z}`;
  * once: no line), 'picked', 'server' (a collect naming the bot was seen, the count has not risen yet), 'left' (seen, still
  * on the ground), 'gone' (seen, gone with no collect of the bot and no count), 'none' (no drop seen) or 'stopped'.
  */
-export async function awaitDrop(bot, block, { gained = () => false, pickup = null, stopped = () => false } = {}) {
+export async function awaitDrop(bot, block, { gained = () => false, pickup = null, stopped = () => false, spawnMs = DROP_WAIT.spawnMs } = {}) {
     const start = Date.now();
     const cell = block.position;
     const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -49,7 +54,7 @@ export async function awaitDrop(bot, block, { gained = () => false, pickup = nul
         // 1. The drop's spawn, or the count rising (the server picked it up by itself). Bounded by polls as well as by
         // the clock (a clock that stalls or jumps must not stretch the wait).
         const polls = (ms) => Math.max(1, Math.ceil(ms / DROP_WAIT.pollMs));
-        for (let k = 0; !seen && collectAt === null && !gained() && k < polls(DROP_WAIT.spawnMs) && Date.now() - start < DROP_WAIT.spawnMs; k++) {
+        for (let k = 0; !seen && collectAt === null && !gained() && k < polls(spawnMs) && Date.now() - start < spawnMs; k++) {
             if (stopped()) return { outcome: 'stopped', line: null };
             await wait(DROP_WAIT.pollMs);
         }

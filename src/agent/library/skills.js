@@ -38,7 +38,7 @@ import settings from "../../../settings.js";
 import * as inv from './inventory_view.js';
 import { fail, resultOf, cellText } from './results.js';
 import { resultHasRoom, resultCapacity, watchCraftDrops, noRoomWhy, makeCraftRoom, freeSlotByMerge, noRoomText } from './craft_room.js';
-import { awaitDrop } from './drop_wait.js';
+import { awaitDrop, DROP_WAIT } from './drop_wait.js';
 
 const blockPlaceDelay = settings.block_place_delay == null ? 0 : settings.block_place_delay;
 const useDelay = blockPlaceDelay > 0;
@@ -2320,7 +2320,9 @@ async function collectBlockRun(bot, blockType, num=1, exclude=null, range=64, li
                     // sent): wait for it and its pickup (DROP_WAIT: 1000 ms, then 1000 ms), ending on the held count rising,
                     // with no window click inside the wait; the outcome in the journal (library/drop_wait.js).
                     const gainedNow = () => Object.entries(heldByKey()).some(([k, n]) => n > (before[k] ?? 0));
-                    lastDrop = await awaitDrop(bot, block, { gained: gainedNow, pickup: () => pickupNearbyItems(bot), stopped: () => run.aborted || !!bot.interrupt_code });
+                    // The lead: 300 ms for the spawn of a block whose rule can give nothing (a rare-drop collect breaks many empties).
+                    const spawnMs = canGiveNone(block) ? DROP_WAIT.lowSpawnMs : DROP_WAIT.spawnMs;
+                    lastDrop = await awaitDrop(bot, block, { gained: gainedNow, pickup: () => pickupNearbyItems(bot), stopped: () => run.aborted || !!bot.interrupt_code, spawnMs });
                     if (lastDrop.line) console.log(lastDrop.line);
                     return true;
                 }

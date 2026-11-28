@@ -20,6 +20,7 @@ const BLOCK = { name: 'pyrotech_compat:rock_igneous', position: CELL };
 /** A fake bot (events, entities) and the server's side of a drop, on the fake clock: spawn at `spawnMs`, its collect at
  * `collectMs` (entity_destroy with it), the count at `countMs` (the set_slot; null: swallowed by a click, #664). */
 function drop(t, { spawnMs = 300, collectMs = 850, countMs = 900, at = CELL } = {}) {
+    t.mock.timers.reset(); // a test may stage more than one drop
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 5_000_000 });
     const bot = new EventEmitter();
     bot.entity = { id: 0, name: 'player', position: new Vec3(0.5, 64, 0.5) };
@@ -36,16 +37,16 @@ function drop(t, { spawnMs = 300, collectMs = 850, countMs = 900, at = CELL } = 
 }
 
 /** awaitDrop on the fake clock: ticks of 10 ms until it settles. */
-async function run(t, opts) {
+async function run(t, opts, spawnMs = DROP_WAIT.spawnMs) {
     const d = drop(t, opts);
     let r = null;
-    awaitDrop(d.bot, BLOCK, { gained: d.gained, pickup: d.pickup }).then(x => { r = x; });
+    awaitDrop(d.bot, BLOCK, { gained: d.gained, pickup: d.pickup, spawnMs }).then(x => { r = x; });
     for (let k = 0; k < 400 && !r; k++) { t.mock.timers.tick(10); await flush(); await flush(); }
     return { ...d, r };
 }
 
-test('soak 19 C: DROP_WAIT is the lead\'s answer 5 (1000 ms for the drop, 1000 ms for its pickup)', () => {
-    assert.deepEqual([DROP_WAIT.spawnMs, DROP_WAIT.pickupMs], [1000, 1000]);
+test('soak 19 C: DROP_WAIT is the lead\'s answer 5 (1000 ms for the drop, 1000 ms for its pickup), and 300 ms for the drop of a block whose rule can give nothing', () => {
+    assert.deepEqual([DROP_WAIT.spawnMs, DROP_WAIT.pickupMs, DROP_WAIT.lowSpawnMs], [1000, 1000, 300]);
 });
 
 test('soak 19 C: a late drop (net-forge: the server picks it up about 500-550 ms after the STOP): seen, then counted; it ends on the count rising, not the entity going', async (t) => {
@@ -111,4 +112,31 @@ test('soak 19 C replay j:690-719: !collectBlocks("pyrotech:rock", 1) on a pile w
     assert.doesNotMatch(w.bot.output, /no pyrotech:rock yet/);
     assert.ok(lines.some(l => /^\[collect\] the drop of pyrotech_compat:rock_igneous at 1, 64, 0: seen after \d+ ms, picked up after \d+ ms$/.test(l)), lines.join('\n'));
     assert.ok(!lines.some(l => l.startsWith('[collect] no pyrotech:rock yet')), 'the old diagnostic only when no drop came');
+});
+
+test('soak 19 C (the lead): with the short spawn wait (300 ms) no drop is "none after 300 ms"; a drop that shows in it still gets the whole pickup wait', async (t) => {
+    const none = await run(t, { spawnMs: null, collectMs: null, countMs: null }, DROP_WAIT.lowSpawnMs);
+    assert.match(none.r.line, /: none after 3\d\d ms$/, none.r.line);
+    const late = await run(t, { spawnMs: 100, collectMs: 1000, countMs: 1050 }, DROP_WAIT.lowSpawnMs);
+    assert.equal(late.r.outcome, 'picked', late.r.line);
+    assert.match(late.r.line, /: seen after 1\d\d ms, picked up after 10\d\d ms$/, late.r.line);
+});
+
+test('soak 19 C (the lead): through the collect, a dead bush (its rule can give nothing) waits 300 ms for its drop; a rock pile (always a drop) the full 1000 ms', async (t) => {
+    const lines = [];
+    t.mock.method(console, 'log', (...a) => lines.push(a.join(' ')));
+    t.mock.method(console, 'warn', () => {});
+    const waitOf = (re) => lines.filter(l => re.test(l)).map(l => Number(l.match(/none after (\d+) ms$/)?.[1]));
+    const bush = fakeWorld({ at: new Vec3(0, 64, 0), set: { '1,64,0': 'deadbush' }, pathfinder: 'teleport', timeOfDay: 1000, onDig: () => [] });
+    useRegistry(t, bush.bot);
+    await skills.collectBlock(bush.bot, 'stick', 1, null, 64, { ...skills.COLLECT_LIMITS, freeMisses: 0, freeMissMax: 0 });
+    const b = waitOf(/^\[collect\] the drop of deadbush at /);
+    assert.ok(b.length >= 1 && b.every(ms => ms >= 300 && ms < 900), `dead bush: ${b} (${lines.join(' | ')})`);
+    lines.length = 0;
+    const pile = fakeWorld({ at: new Vec3(0, 64, 0), set: { '1,64,0': 'pyrotech_compat:rock_igneous' }, slots: { 5: ['pyrotech_compat:rock_igneous', 1] }, pathfinder: 'teleport', timeOfDay: 1000, onDig: () => [] });
+    __setRegistryForTest(pile.bot.registry);
+    pile.bot.inventory.slots[5] = null;
+    await skills.collectBlock(pile.bot, 'pyrotech:rock', 1);
+    const p = waitOf(/^\[collect\] the drop of pyrotech_compat:rock_igneous at /);
+    assert.ok(p.length === 1 && p[0] >= 1000, `rock pile: ${p}`);
 });
