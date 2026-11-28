@@ -488,7 +488,8 @@ export async function craftRecipe(bot, itemName, num=1, ops=CRAFT_TABLE_OPS) {
             made += n;
         }
     } finally { watch.stop(); }
-    if (!crafted && count < 1) { log(bot, `Not enough ${craftLimit.limitingResource} to craft ${num}, crafted 0. You now have ${countItem(bot, itemName)} ${itemName}.`); return false; }
+    // #696 round 3 nit 1: through fail(), so K1's [result] line and Recent failures have its code.
+    if (!crafted && count < 1) return fail(bot, 'missing', `Not enough ${craftLimit.limitingResource} to craft ${num}, crafted 0. You now have ${countItem(bot, itemName)} ${itemName}.`, null, 'craftRecipe');
     if (!crafted) return fail(bot, 'no-room', `Could not craft ${itemName}: ${noRoomText(itemName)}.`, null, 'craftRecipe');
     // Soak 9: timed out or stopped; what happened is said (craftPausingAutoEat). The finally picks a placed table up.
     if (crafted.ended !== 'crafted') return (crafted.made ?? 0) + made > 0;
