@@ -70,11 +70,10 @@ export function craftEmptiesStack(bot, ingredients) {
 
 /** Two part stacks of one item (same kind, variant and NBT) that fit in one stack by the client registry's size. */
 export function mergePair(bot) {
-    const slots = bot?.inventory?.slots ?? [];
     const seen = new Map();
-    for (let i = inv.SLOTS.USABLE_FROM; i <= inv.SLOTS.USABLE_TO; i++) {
-        const s = slots[i];
-        if (!s) continue;
+    // Round 17 V: the stacks through the inventory view (slots 9-44, each with its slot), never bot.inventory.slots.
+    for (const s of inv.view(bot).usable) {
+        if (!s || !Number.isInteger(s.slot)) continue;
         // The client registry's stack size: never above the server's (StackUp only raises it), so the merge fits there too.
         const max = bot?.registry?.items?.[s.type]?.stackSize ?? s.stackSize ?? 64;
         if (max <= 1 || s.count >= max) continue;
