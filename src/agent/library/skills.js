@@ -31,7 +31,7 @@ import { getItem as rotnItem, registryName as rotnRegistryName } from "../../../
  */
 const EDIBLE_CLASS = /Food|Potion|BucketMilk|Soup|Stew|Drink/i;
 export const CONSUME_TRY_MS = 3000;
-import { FORAGE, forageTarget, forageInfo, usable, plantSafe, markTried, breakRefusal, rightClickRefusal, touchHazards } from "./foraging.js";
+import { FORAGE, forageTarget, forageInfo, usable, plantSafe, markTried, breakRefusal, rightClickRefusal, touchHazards, forageSeenText } from "./foraging.js";
 import pf from 'mineflayer-pathfinder';
 import Vec3 from 'vec3';
 import settings from "../../../settings.js";
@@ -1148,8 +1148,8 @@ export async function attackNearest(bot, mobType, kill=true) {
     if (mob) {
         return await attackEntity(bot, mob, kill);
     }
-    if (all.length) { log(bot, `Not attacking ${mobType}: the ones near could not be reached in the last ${ATTACK_PROGRESS.skipMs / 60_000} min. Try another one, another place, or !forage.`); return false; }
-    log(bot, 'Could not find any '+mobType+' to attack.');
+    if (all.length) return fail(bot, 'unreachable', `Not attacking ${mobType}: the ones near could not be reached in the last ${ATTACK_PROGRESS.skipMs / 60_000} min. Try another one, another place, or !forage.`, null, 'attack');
+    fail(bot, 'none', 'Could not find any '+mobType+' to attack.', null, 'attack');
     return false;
 }
 
@@ -1176,6 +1176,14 @@ export const DEFEND_PROGRESS = { stallMs: 10_000, hitMs: 700, swingLineMs: 1000 
 // every swingLineMs.
 // markUnreachable and isUnreachable live in threats.js since soak 6 (threatPlan uses them).
 export { markUnreachable, isUnreachable };
+
+/** Round 17 K2: attackNearest's and attackEntity's results, {ok, code, why, where}, for !attack; both stay boolean. */
+export function attackNearestResult(bot, mobType, kill = true) {
+    return resultOf(bot, () => attackNearest(bot, mobType, kill), ['attack']);
+}
+export function attackEntityResult(bot, entity, kill = true, opts = {}) {
+    return resultOf(bot, () => attackEntity(bot, entity, kill, opts), ['attack']);
+}
 
 export async function attackEntity(bot, entity, kill=true, opts = {}) {
     // Soak 11 (A3): the weapon back in the off hand after the attack, whichever way it ends; a caller
@@ -1265,8 +1273,7 @@ async function attackEntityOnce(bot, entity, kill=true, { approach = true, still
                 bot.pvp.stop();
                 markUnreachable(bot, entity);
                 const p = entity.position;
-                log(bot, `Could not reach the ${entity.name} at ${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)}: no closer and no hit for ${ATTACK_PROGRESS.stallMs / 1000} s; leaving it alone for ${ATTACK_PROGRESS.skipMs / 60_000} min. Try another one, or !forage.`);
-                return false;
+                return fail(bot, 'unreachable', `Could not reach the ${entity.name} at ${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)}: no closer and no hit for ${ATTACK_PROGRESS.stallMs / 1000} s; leaving it alone for ${ATTACK_PROGRESS.skipMs / 60_000} min. Try another one, or !forage.`, p, 'attack');
             }
         }
         log(bot, `Successfully killed ${entity.name}.`);
@@ -5096,6 +5103,11 @@ export async function forageOne(bot, target, run = currentRun(bot), limits = {})
     return 'ok';
 }
 
+/** Round 17 K2: forageNearby's result, {ok, code, why, where}, for !forage; forageNearby stays boolean (modes, the food run). */
+export function forageNearbyResult(bot, opts = {}) {
+    return resultOf(bot, () => forageNearby(bot, opts), ['forage']);
+}
+
 export async function forageNearby(bot, { max = FORAGE_RUN.max, keepGoing = () => true, limits = {}, radius = FORAGE.radius } = {}) {
     /**
      * Gather ripe wild food near the bot (G4 #5, rotn-data forageFood): right-click Rustic wildberry
@@ -5132,8 +5144,19 @@ export async function forageNearby(bot, { max = FORAGE_RUN.max, keepGoing = () =
     for (const item of bot.inventory.items()) { const k = inventoryKey(item) ?? item.name; gained[k] = (gained[k] ?? 0) + item.count; }
     const got = Object.entries(gained).map(([k, n]) => [k, n - (before[k] ?? 0)]).filter(([, n]) => n > 0);
     if (skipped.length) log(bot, `Left alone (may be a player's): ${[...new Set(skipped)].slice(0, 2).join('; ')}.`);
-    if (done === 0 && failed === 0) log(bot, `No ripe wild food within ${radius} blocks (wildberry bushes with berries, ripe herbs, HarvestCraft gardens).`);
-    else log(bot, `Foraged ${done} block${done === 1 ? '' : 's'}${got.length ? `: got ${got.map(([k, n]) => `${n} ${k}`).join(', ')}` : ', got nothing'}${timedOut ? ` (time limit of ${secsText(L.totalMs)} reached)` : ''}.`);
+    // Round 17 K2 (soak 17: 8 of 9 !forage found nothing, dl17:1449 on the same spot 19 s later): what was seen and not
+    // taken (dl17:2786 "there's a brown mushroom right here"), and the spot, for !forage's canRun (FORAGE_AGAIN).
+    if (done === 0 && failed === 0) {
+        const p = bot.entity?.position;
+        bot.rotnForageMiss = p ? { pos: { x: p.x, y: p.y, z: p.z }, at: Date.now(), radius } : null;
+        let seen = '';
+        try { seen = forageSeenText(bot, { radius }); } catch { seen = ''; }
+        fail(bot, 'nothing-ripe', `No ripe wild food within ${radius} blocks (wildberry bushes with berries, ripe herbs, HarvestCraft gardens).${seen}`, null, 'forage');
+    }
+    else {
+        if (got.length) bot.rotnForageMiss = null; // food here after all: no refusal of the spot
+        log(bot, `Foraged ${done} block${done === 1 ? '' : 's'}${got.length ? `: got ${got.map(([k, n]) => `${n} ${k}`).join(', ')}` : ', got nothing'}${timedOut ? ` (time limit of ${secsText(L.totalMs)} reached)` : ''}.`);
+    }
     return got.length > 0;
 }
 
