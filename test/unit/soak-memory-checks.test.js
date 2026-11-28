@@ -586,6 +586,24 @@ test('soak 19 (#690 miss 1): an !agenda reply naming another step than the drive
     assert.deepEqual(r.missesFirst.map(m => [m.t, m.said]), [['14:01:28', 'planks_sticks']]);
 });
 
+test('#694 review 1: after the agenda finished (a `done` reply, the standing goal started, an `agenda done`), a stale facts step stays a miss', () => {
+    const lines = [
+        REL19,
+        L19('14:01:25', 'Agent executed: !agenda and got: agenda: done (all steps); the standing goal runs'), // the reviewer's repro
+        F19('14:01:40', 'Agenda: active, step cobblestone (make cobblestone from rocks); done: rocks, sticks'),
+        L19('14:05:10', 'Agent executed: !agenda and got: agenda: active, step shelter_blocks (keep 14 blocks for the night\'s shelter and its repairs); done: rocks'),
+        F19('14:05:20', 'Agenda: active, step cobblestone (make cobblestone from rocks); done: rocks, sticks'), // a reply names another step, but the agenda finished since cobblestone started
+    ];
+    const chat = chatOf(lines, [
+        SV('14:01:14', 'agenda step cobblestone started: make cobblestone from rocks'),
+        SV('14:01:20', 'agenda standing goal started (day 0)'),
+        SV('14:05:00', 'agenda step cobblestone done'), SV('14:05:00', 'agenda done'),
+    ]);
+    const r = memoryFactsCheck(J(lines), chat);
+    assert.deepEqual(r.byField.agenda, { match: 0, miss: 2, unverifiable: 0, trivial: 0 });
+    assert.deepEqual(r.missesFirst.map(m => m.t), ['14:01:40', '14:05:20']);
+});
+
 test('soak 19 (#690 misses 2-5): the rock route\'s "Crafted N cobble from your rocks[ (instead of X)], of M asked." is a collect\'s source', () => {
     const col = (time, n, item) => F19(time, `Collects: got ${n} ${item} near -150, 62, 22 (12 NW), just now`);
     const lines = [

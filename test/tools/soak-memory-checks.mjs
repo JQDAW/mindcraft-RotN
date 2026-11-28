@@ -384,8 +384,12 @@ export function memoryFactsCheck(lines, chat = []) {
                 // step (the shelter-blocks step its job left unmet) than the driver's own last `agenda step X started`,
                 // and X is the facts' step, not done since: the two game sources disagree, so the field is unverifiable.
                 const started = before(st.stepStarted, t);
-                const replyDisagrees = !!last?.reply && last.id !== step && started?.id === step && t - started.t <= MEMORY_CHECKS.bracketMin * 60_000
-                    && !st.stepDone.some(d => d.id === step && d.t > started.t && d.t <= t);
+                // #694 review 1: not after the agenda finished (a `done` reply, an `agenda done` or standing-goal mark, or a
+                // done line for the step or the whole agenda since the step started): a stale step then stays a miss.
+                const replyDisagrees = !!last?.reply && last.id !== 'done' && last.id !== step && started?.id === step
+                    && t - started.t <= MEMORY_CHECKS.bracketMin * 60_000
+                    && !st.agendaDone.some(d => d.t > started.t && d.t <= t)
+                    && !st.stepDone.some(d => (d.all || d.id === step) && d.t > started.t && d.t <= t);
                 judge('agenda', ok === false && ((changedNow && priorIsStep) || replyDisagrees) ? null : ok, l, { said: step, state: [...new Set(src)].join(',') });
             }
         }
