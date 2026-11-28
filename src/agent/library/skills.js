@@ -1348,7 +1348,7 @@ export async function defendSelf(bot, range=9, isEnemy=(entity) => mc.isHostile(
  * sight"), so the night routine's re-seal and burrow can act; the bot cannot step out of its cell.
  */
 export const SHELTER_FIGHT = { reach: 3, swingMs: null, maxMs: 6000, maxSwings: 8, sameTargetSwings: 4, restMs: 1500, unsentMax: 3, blockedWaitMs: 250, blockedMs: 3000,
-    backoffMs: 30_000, backoffMaxMs: 120_000, backoffMoved: 1 };
+    backoffMs: 30_000, backoffMaxMs: 120_000, backoffMoved: 1, recentMs: 120_000, staleMs: 600_000, recordsMax: 16 };
 
 
 /** Whether an entity is within SHELTER_FIGHT.reach of the bot's feet. */
@@ -1358,35 +1358,85 @@ export function inShelterReach(bot, entity) {
 
 /**
  * Soak 19 (A, 15:48:41-15:53:34, the lead's answer 2): a fight from the shelter that ended on refused hits only
- * ('sight' or 'reach', BLOCKED_REASONS) with no swing at that mob. The zombie stood behind the corner, 1.4 blocks away;
- * after each 3 s fight and the 1.5 s rest the same zombie was taken again, about 62 times, and the night routine's
- * fight-first held the repair off all along. That mob is not fought from the shelter for SHELTER_FIGHT.backoffMs
- * (doubling for each back-off that ran out on the same mob, up to backoffMaxMs); the back-off ends early on a hurt
- * after it began, or when the mob moved backoffMoved blocks or more. Other mobs are still fought. One
- * "[shelter]" line per back-off. Kept as bot.rotnShelterBlocked {id, name, reason, at, pos, n, ms}.
+ * ('sight' or 'reach', BLOCKED_REASONS: the fight cannot hit either way) with no swing at that mob. The zombie stood
+ * behind the corner, 1.4 blocks away; after each 3 s fight and the 1.5 s rest the same zombie was taken again, about
+ * 62 times, and the night routine's fight-first held the repair off all along. That mob is not fought from the shelter
+ * for SHELTER_FIGHT.backoffMs, doubling with each back-off on it up to backoffMaxMs. Other mobs are still fought.
+ * One "[shelter]" line per back-off.
+ * #693 review 1: one record per mob (bot.rotnShelterBlocks, a Map by entity id, pruned: a mob gone or a record past
+ * staleMs after its end is dropped, and at most SHELTER_FIGHT.recordsMax are kept): two refused zombies on two
+ * diagonals no longer take turns.
+ * #693 review 3 (the lead's decision): a diagonal zombie can hit with no sight (1.12 melee reach about 1.43, the
+ * diagonal 1.41). A hurt ends a back-off once, so one fight is tried: when that fight starts (triedAt) the back-off holds
+ * again until its time, whether the fight is refused or cut short (the night routine's repair interrupts it), and the
+ * next back-off runs its whole time (hurts do not end it). Hits every second would otherwise give a fight every 5 s, or
+ * one cut short at every breach. A back-off ended by a hurt keeps its try count (it doubles on to the cap); one ended by
+ * the mob moving backoffMoved blocks or more, or forgotten (staleMs), starts again at try 1; a swing that went out at the
+ * mob removes its record.
  */
-export function noteShelterBlocked(bot, enemy, reason, now = Date.now()) {
-    if (!bot || !enemy) return null;
-    const prev = bot.rotnShelterBlocked;
-    const ranOut = !!prev && prev.id === enemy.id && now - prev.at >= prev.ms && !hurtSince(bot, prev.at) && !movedFrom(enemy, prev.pos);
-    const n = ranOut ? prev.n + 1 : 1;
-    const ms = Math.min(SHELTER_FIGHT.backoffMs * 2 ** (n - 1), SHELTER_FIGHT.backoffMaxMs);
-    const p = enemy.position;
-    bot.rotnShelterBlocked = { id: enemy.id, name: enemy.name ?? 'mob', reason, at: now, pos: p ? { x: p.x, y: p.y, z: p.z } : null, n, ms };
-    console.log(`[shelter] ${enemy.name ?? 'mob'}#${enemy.id} in reach but ${BLOCKED_REASONS[reason] ?? reason} from inside: not fighting it for ${secsText(ms)} (try ${n})`);
-    return bot.rotnShelterBlocked;
-}
-
+const blocks = (bot) => {
+    if (!(bot.rotnShelterBlocks instanceof Map)) bot.rotnShelterBlocks = new Map();
+    return bot.rotnShelterBlocks;
+};
 const hurtSince = (bot, at) => Number.isFinite(bot?.lastDamageTime) && bot.lastDamageTime > at;
 const movedFrom = (enemy, pos) => !pos || !enemy?.position
     || Math.hypot(enemy.position.x - pos.x, enemy.position.y - pos.y, enemy.position.z - pos.z) >= SHELTER_FIGHT.backoffMoved;
 
-/** The back-off on `enemy` (noteShelterBlocked) while it holds, else null. */
-export function shelterBlocked(bot, enemy, now = Date.now()) {
-    const b = bot?.rotnShelterBlocked;
-    if (!b || !enemy || b.id !== enemy.id) return null;
-    if (now - b.at >= b.ms || hurtSince(bot, b.at) || movedFrom(enemy, b.pos)) return null;
+/** Drops the records of mobs gone, and those past staleMs after their back-off's end (noteShelterBlocked keeps at most recordsMax). */
+function pruneShelterBlocks(bot, now) {
+    const map = blocks(bot);
+    for (const [id, b] of map) {
+        if ((bot.entities && !bot.entities[id]) || now - (b.at + b.ms) > SHELTER_FIGHT.staleMs) map.delete(id);
+    }
+    return map;
+}
+
+export function noteShelterBlocked(bot, enemy, reason, now = Date.now()) {
+    if (!bot || !enemy) return null;
+    const map = pruneShelterBlocks(bot, now);
+    const prev = map.get(enemy.id) ?? null;
+    const keep = !!prev && !movedFrom(enemy, prev.pos);
+    // The lead's decision (#693 review 3): ended early by a hurt (not hurt-proof itself): the next one is hurt-proof.
+    const endedByHurt = keep && !prev.hurtProof && prev.triedAt != null;
+    const n = keep ? prev.n + 1 : 1;
+    const ms = Math.min(SHELTER_FIGHT.backoffMs * 2 ** (n - 1), SHELTER_FIGHT.backoffMaxMs);
+    const p = enemy.position;
+    const b = { id: enemy.id, name: enemy.name ?? 'mob', reason, at: now, pos: p ? { x: p.x, y: p.y, z: p.z } : null, n, ms, hurtProof: endedByHurt, triedAt: null };
+    map.delete(enemy.id); // re-inserted: the Map's order is the records' age
+    map.set(enemy.id, b);
+    while (map.size > SHELTER_FIGHT.recordsMax) map.delete(map.keys().next().value); // the oldest first
+    console.log(`[shelter] ${b.name}#${enemy.id} in reach but ${BLOCKED_REASONS[reason] ?? reason} from inside: not fighting it for ${secsText(ms)} (try ${n}${b.hurtProof ? '; a hurt does not end this one' : ''})`);
     return b;
+}
+
+/** The back-off on `enemy` while it holds, else null. */
+export function shelterBlocked(bot, enemy, now = Date.now()) {
+    const b = enemy && bot?.rotnShelterBlocks instanceof Map ? bot.rotnShelterBlocks.get(enemy.id) : null;
+    if (!b) return null;
+    if (now - b.at >= b.ms || movedFrom(enemy, b.pos)) return null;
+    if (!b.hurtProof && b.triedAt == null && hurtSince(bot, b.at)) return null; // a hurt: one fight may start
+    return b;
+}
+
+/** The one fight a hurt let through starts at `enemy` (#693 review 3): its back-off holds again until its time. */
+export function markHurtFight(bot, enemy, now = Date.now()) {
+    const b = bot?.rotnShelterBlocks instanceof Map ? bot.rotnShelterBlocks.get(enemy?.id) : null;
+    if (b && !b.hurtProof && b.triedAt == null && now - b.at < b.ms && !movedFrom(enemy, b.pos) && hurtSince(bot, b.at)) b.triedAt = now;
+}
+
+/**
+ * #693 review 3 (the lead's decision): a mob the shelter fight backed off from within SHELTER_FIGHT.recentMs (2 min) and
+ * that has not moved, whether or not a hurt ended that back-off: the night routine does not fight it first (the repair
+ * goes first: a closed shelter stops its hits), and its hit does not stop the repair.
+ */
+export function recentlyBlocked(bot, enemy, now = Date.now()) {
+    const b = enemy && bot?.rotnShelterBlocks instanceof Map ? bot.rotnShelterBlocks.get(enemy.id) : null;
+    return b && now - b.at < SHELTER_FIGHT.recentMs && !movedFrom(enemy, b.pos) ? b : null;
+}
+
+/** A swing went out at `enemy`: its record goes. */
+function clearShelterBlocked(bot, enemy) {
+    if (bot?.rotnShelterBlocks instanceof Map) bot.rotnShelterBlocks.delete(enemy?.id);
 }
 
 /** A mob's health when the bot knows it (mineflayer's entity.health, or 1.12 living metadata 7). */
@@ -1422,7 +1472,7 @@ export async function defendInPlace(bot, isEnemy=(entity) => mc.isHostile(entity
         console.log(swingLine(last.mob.name, last.item, last.sinceMs, last.before, now ? healthOf(now) : 'gone'));
         last = null;
     };
-    let lastSwingAt = null, unsent = 0, blockedSince = null;
+    let lastSwingAt = null, unsent = 0, blockedSince = null, blockedFor = null;
     const swungAt = new Set(); // soak 19 (A): the mobs a swing went out at in this fight
     bot.rotnFightingInPlace = true;
     try {
@@ -1434,6 +1484,7 @@ export async function defendInPlace(bot, isEnemy=(entity) => mc.isHostile(entity
             if (same.id !== enemy.id || health === null || health !== same.health) Object.assign(same, { id: enemy.id, health, hits: 0 });
             else if (!pressed && same.hits >= SHELTER_FIGHT.sameTargetSwings) { why = `${same.hits} hits did not hurt the ${enemy.name}`; outcome = 'capped'; break; }
             journal.start(enemy);
+            markHurtFight(bot, enemy); // #693 review 3: a fight a hurt let through is that back-off's one
             await equipHighestAttack(bot, fight); // just before the swing (#334 nit)
             journal.weapon(); // soak 7 (c): what it holds
             const item = bot.heldItem ?? null;
@@ -1460,6 +1511,8 @@ export async function defendInPlace(bot, isEnemy=(entity) => mc.isHostile(entity
             if (pastCap()) { why = `time limit of ${secsText(SHELTER_FIGHT.maxMs)}`; outcome = 'capped'; break; }
             if (!attackSent(r) && BLOCKED_REASONS[r?.reason]) {
                 // (g): in the bot's reach but not Better Combat's, or out of sight: wait and look again.
+                // #693 review 8: timed per target (a new nearest mob starts its own blockedMs).
+                if (blockedFor !== enemy.id) { blockedFor = enemy.id; blockedSince = null; }
                 blockedSince ??= Date.now();
                 if (Date.now() - blockedSince >= SHELTER_FIGHT.blockedMs) {
                     why = `the ${enemy.name} is in reach but ${BLOCKED_REASONS[r.reason]} for ${secsText(SHELTER_FIGHT.blockedMs)}`;
@@ -1479,7 +1532,7 @@ export async function defendInPlace(bot, isEnemy=(entity) => mc.isHostile(entity
             unsent = 0;
             blockedSince = null;
             swungAt.add(enemy.id);
-            if (bot.rotnShelterBlocked?.id === enemy.id) bot.rotnShelterBlocked = null; // soak 19 (A): a swing went out
+            clearShelterBlocked(bot, enemy); // soak 19 (A): a swing went out
             const swungAtMs = Date.now();
             last = { mob: enemy, item: item?.name ?? null, sinceMs: lastSwingAt === null ? null : swungAtMs - lastSwingAt, before };
             lastSwingAt = swungAtMs;
