@@ -34,6 +34,9 @@
 //   agenda_done        (#4) "agenda done" within the soak
 //   food_floor         (#5) the food level in every [survival] food line stays at or above foodFloor
 //   ate_when_low       (#5) every "low" food line is followed by an "ate" line within eatWithinMinutes
+//                      (the next eatWithinMinutes food lines). A low line the run's end cuts short (fewer food lines
+//                      after it) with no eat seen is "not decided", named by its journal line: only unfed lines fail;
+//                      with none, a "not decided" one makes the check "not decided: ..." (not a pass) (the lead, #690)
 //   deaths_reported    (#5, as in #6) every death has its report line before the next death (journal messages carry no
 //                      time once read, so the order is the bound); no death passes it
 //   no_trap            (the lead's decision after soak 17) no trap span (test/tools/soak-invariants.mjs trapSpans, with
@@ -261,15 +264,31 @@ export default {
         }
         // An "ate" line after each "low" one, within eatWithinMinutes: lines carry no time, so the next food line after
         // that window bounds it (one food line a minute at most, FOOD_LOG_MS).
+        // The lead (soak 19, #690): a low line whose window the run's end cuts short (fewer than eatWithinMinutes food
+        // lines after it, and the journal ends) with no eat seen is "not decided", named with its journal line: never a
+        // pass, and it fails nothing by itself (the check is "not decided" only when no low line is unfed). An eat in the
+        // shortened window passes as before.
         const lows = sv.food.filter((f) => f.reason === 'low');
-        const unfed = lows.filter((l) => {
-            const next = sv.food.filter((f) => f.at > l.at).slice(0, Math.max(1, Number(p.eatWithinMinutes)));
-            const until = next.length ? next.at(-1).at : Infinity;
-            return !sv.ate.some((a) => a.at > l.at && a.at <= until);
+        const want = Math.max(1, Number(p.eatWithinMinutes));
+        const judged = lows.map((l) => {
+            const next = sv.food.filter((f) => f.at > l.at).slice(0, want);
+            const until = next.length === want ? next.at(-1).at : Infinity;
+            const fed = sv.ate.some((a) => a.at > l.at && a.at <= until);
+            return { l, next: next.length, verdict: fed ? 'fed' : next.length < want ? 'undecided' : 'unfed' };
         });
-        const ateDetail = lows.length === 0 ? 'the food level was never low' : unfed.length ? `${unfed.length} of ${lows.length} low food line(s) with no eat after them` : `ate after each of ${lows.length} low food line(s)`;
+        const unfed = judged.filter((j) => j.verdict === 'unfed');
+        const undecided = judged.filter((j) => j.verdict === 'undecided');
+        const fedCount = judged.length - unfed.length - undecided.length;
+        // out[0] is the journal's first line (S: the unit's start), so index + 1 is the line in the saved driver.log.
+        const cut = (j) => `journal line ${j.l.at + 1}: the run ended ${j.next} food line(s) after it, before its window of ${want}, with no eat seen`;
+        const undecidedText = undecided.length ? `${undecided.length} not decided (${undecided.map(cut).join('; ')})` : '';
+        ctx.note('ateWhenLow', { low: lows.length, fed: fedCount, unfed: unfed.map((j) => j.l.at + 1), undecided: undecided.map((j) => j.l.at + 1) });
+        const ateDetail = lows.length === 0 ? 'the food level was never low'
+            : unfed.length ? `${unfed.length} of ${lows.length} low food line(s) with no eat after them${undecided.length ? `; ${undecidedText}` : ''}`
+                : undecided.length ? `not decided: ${fedCount} fed, ${undecidedText}`
+                    : `ate after each of ${lows.length} low food line(s)`;
         if (gap) infra('ate_when_low', `on what was read: ${ateDetail}`);
-        else ctx.check('ate_when_low', unfed.length === 0, ateDetail);
+        else ctx.check('ate_when_low', unfed.length === 0 && undecided.length === 0, ateDetail);
 
         // deaths (#5, as in #6)
         const { deaths, reports } = deathEvents(out);

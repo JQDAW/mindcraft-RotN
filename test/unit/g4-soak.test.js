@@ -40,7 +40,7 @@ const REAL_NEARBY = ['Agent executed: !nearbyBlocks and got: ', 'NEARBY_BLOCKS',
  * opt.driver (set-up T); opt.badName (a name in the !nearbyBlocks result); opt.noNearby; opt.memoryMb (per sample);
  * opt.nRestartsAt (minute when systemd restarts it); opt.agentRestartAt (an agent_process restart line); opt.leaveAt
  * (minute the bot leaves for good); opt.noAgenda; opt.lowFood (food drops to it once); opt.noEatAfterLow;
- * opt.deaths (minutes of deaths); opt.unreported (deaths with no report); opt.unitBot; opt.unitActive;
+ * opt.lateLow ({at, eatAt}: a low line at minute `at`, an eat at `eatAt`); opt.deaths (minutes of deaths); opt.unreported (deaths with no report); opt.unitBot; opt.unitActive;
  * opt.nearbyAt (minute of the !nearbyBlocks result, default 3); opt.sameLineHeader; opt.nearbyNone (an empty result first);
  * opt.costUsd (per completion, default 0.0002); opt.unknownCost (one completion's cost unknown); opt.noUsage;
  * opt.refreshFailAt (minute from which journal reads fail; opt.refreshOkAt, the minute they work again). As in the
@@ -92,6 +92,12 @@ function sim(opt = {}) {
             at(m, `food${m}`, () => jr(`[survival] food ${opt.lowFood !== undefined && m === 50 ? opt.lowFood : 18} health 20 (${opt.lowFood !== undefined && m === 50 ? 'low' : 'check'})`));
             // the eat at 51.5 min, in time order with the food lines (a sample writes all lines that came due since the last one)
             if (m === 51 && opt.lowFood !== undefined && !opt.noEatAfterLow) at(51.5, 'eat', () => jr('[survival] ate minecraft:bread:0 food 5->10'));
+            // opt.lateLow ({at, eatAt}): a low line at minute `at` (soak 19: 57 s before the end), and an eat at `eatAt`, both
+            // before the next minute's food line (in time order, as above).
+            if (opt.lateLow && m === Math.floor(opt.lateLow.at)) {
+                at(opt.lateLow.at, 'lateLow', () => jr('[survival] food 8 health 20 (low)'));
+                if (opt.lateLow.eatAt !== undefined) at(opt.lateLow.eatAt, 'lateEat', () => jr('[survival] ate harvestcraft:juteitem:0 food 8->9'));
+            }
         }
         at(30, 'fight', () => jr('[survival] fight start zombie (shelter)', '[survival] fight end zombie killed after 6 s'));
         at(35, 'flee', () => jr('[survival] flee creeper (low health)'));
@@ -262,6 +268,31 @@ describe('g4-soak-2h on a simulated service', () => {
         assert.equal(low.ate_when_low.pass, true, low.ate_when_low.detail);
         const unfed = byName(await run(sim({ lowFood: 5, noEatAfterLow: true })));
         assert.equal(unfed.ate_when_low.detail, '1 of 1 low food line(s) with no eat after them');
+    });
+
+    test('ate_when_low, the run\'s end (the lead, #690, soak 19 driver.log:3365): a low line 57 s before the end with no eat is "not decided", named by its line; an eat in the short window passes', async () => {
+        const end = 120 - 57 / 60;
+        const cut = /journal line (\d+): the run ended [01] food line\(s\) after it, before its window of 5, with no eat seen/;
+        const late = await run(sim({ lateLow: { at: end } }));
+        const c = byName(late).ate_when_low;
+        assert.equal(c.pass, false, 'never a pass');
+        assert.match(c.detail, new RegExp(`^not decided: 0 fed, 1 not decided \\(${cut.source}\\)$`));
+        assert.equal(late.notes.ateWhenLow.undecided.length, 1);
+        assert.deepEqual(late.notes.ateWhenLow.unfed, []);
+        // the line named is the low line itself (index + 1 in the journal the runner read)
+        assert.equal(Number(cut.exec(c.detail)[1]), late.notes.ateWhenLow.undecided[0]);
+        // an eat inside the shortened window still passes
+        const ate = byName(await run(sim({ lateLow: { at: end, eatAt: end + 0.3 } }))).ate_when_low;
+        assert.equal(ate.pass, true, ate.detail);
+        assert.equal(ate.detail, 'ate after each of 1 low food line(s)');
+        // fed earlier, undecided at the end (soak 19's shape: 8 fed, 1 not decided): not decided, not a pass
+        const both = byName(await run(sim({ lowFood: 5, lateLow: { at: end } }))).ate_when_low;
+        assert.equal(both.pass, false);
+        assert.match(both.detail, new RegExp(`^not decided: 1 fed, 1 not decided \\(${cut.source}\\)$`));
+        // an unfed line with its full window still fails, and the detail names the undecided one too
+        const unfed = byName(await run(sim({ lowFood: 5, noEatAfterLow: true, lateLow: { at: end } }))).ate_when_low;
+        assert.equal(unfed.pass, false);
+        assert.match(unfed.detail, new RegExp(`^1 of 2 low food line\\(s\\) with no eat after them; 1 not decided \\(${cut.source}\\)$`));
     });
 
     test('deaths (#5, as in #6): each reported passes; an unreported one fails', async () => {
