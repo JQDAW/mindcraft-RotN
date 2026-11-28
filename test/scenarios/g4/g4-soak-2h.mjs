@@ -35,9 +35,9 @@
 //   food_floor         (#5) the food level in every [survival] food line stays at or above foodFloor
 //   ate_when_low       (#5) every "low" food line is followed by an "ate" line within eatWithinMinutes
 //                      (the next eatWithinMinutes food lines). A low line the run's end cuts short (the full run ended
-//                      within eatWithinMinutes after it, no bot gone or agent exit after it) with no eat seen is "not
-//                      decided", named by its journal line: never counted as fed, and only unfed lines fail (the
-//                      lead, #690 and #694)
+//                      within eatWithinMinutes after it by the journal's times, no bot gone, agent exit or unit restart
+//                      after it) with no eat seen is "not decided", named by its journal line: never counted as fed,
+//                      and only unfed lines fail (the lead, #690 and #694)
 //   deaths_reported    (#5, as in #6) every death has its report line before the next death (journal messages carry no
 //                      time once read, so the order is the bound); no death passes it
 //   no_trap            (the lead's decision after soak 17) no trap span (test/tools/soak-invariants.mjs trapSpans, with
@@ -266,24 +266,34 @@ export default {
         // An "ate" line after each "low" one, within eatWithinMinutes: lines carry no time, so the next food line after
         // that window bounds it (one food line a minute at most, FOOD_LOG_MS).
         // The lead (soak 19, #690; #694 review): a low line whose window the run's end cut short is "not decided": the
-        // run ran its full time and ended within eatWithinMinutes after the line (S: by the journal's times; T: fewer
-        // food lines after it), with no bot gone and no agent exit after it, and no eat seen up to the end. It is never
-        // counted as fed, and it fails nothing by itself: the check fails only on an unfed line. Any other short window
-        // (the bot gone, the agent exited) is unfed as before. An eat in the short window, up to the run's end, is fed.
+        // run ran its full time and ended within eatWithinMinutes after the line (by the journal's times; a line with no
+        // time, as on T, is unfed: #694 re-review 2), with no bot gone, no agent exit and no unit restart after it, and no
+        // eat seen. It is never counted as fed, and it fails nothing by itself: the check fails only on an unfed line. Any
+        // other short window is unfed as before. An eat in the short window counts up to the run's end or eatWithinMinutes
+        // after the line, whichever comes first (#694 re-review 3).
         const lows = sv.food.filter((f) => f.reason === 'low');
         const want = Math.max(1, Number(p.eatWithinMinutes));
         const endedAt = startedAt + minutes * MIN;
         const timeOf = new Map((service && typeof bot.timedLines === 'function' ? bot.timedLines() : []).map((x) => [x.n, x.t]));
         const ateAt = (a) => timeOf.get(a.at + 1);
         const fullRun = !left && minutes >= p.durationMinutes - 0.01;
+        // #694 re-review 1: a unit restart is an exit too, though it may log no [agent_process] line (an OOM kill): a later
+        // "Starting mindcraft-rotn@" line in the journal, or an NRestarts change seen at a sample at or after the line.
+        const restartLines = out.flatMap((l, at) => (at > 0 && /^Starting mindcraft-rotn@\S+\.service/.test(l) ? [at] : []));
+        const nrSamples = samples.filter((x) => x.nRestarts !== null && x.nRestarts !== undefined);
+        const nrChangeMin = nrSamples.find((x) => x.nRestarts !== nrSamples[0]?.nRestarts)?.min ?? null;
+        const exitAfter = (l, t) => exits.some((x) => x.at > l.at) || restartLines.some((at) => at > l.at)
+            || (nrChangeMin !== null && (!Number.isFinite(t) || nrChangeMin >= (t - startedAt) / MIN));
         const judged = lows.map((l) => {
             const next = sv.food.filter((f) => f.at > l.at).slice(0, want);
             if (next.length === want) return { l, verdict: sv.ate.some((a) => a.at > l.at && a.at <= next.at(-1).at) ? 'fed' : 'unfed' };
-            // The window reaches the end of what was read: an eat up to the run's end counts.
-            if (sv.ate.some((a) => a.at > l.at && !(ateAt(a) > endedAt))) return { l, verdict: 'fed' };
+            // The window reaches the end of what was read: an eat up to the run's end, and within eatWithinMinutes of the
+            // line when its time is known, counts.
             const t = timeOf.get(l.at + 1);
+            const bound = Number.isFinite(t) ? Math.min(endedAt, t + want * MIN) : endedAt;
+            if (sv.ate.some((a) => a.at > l.at && !(ateAt(a) > bound))) return { l, verdict: 'fed' };
             const beforeEnd = Number.isFinite(t) ? Math.max(0, (endedAt - t) / 1000) : null;
-            const cutByEnd = fullRun && !exits.some((x) => x.at > l.at) && (beforeEnd === null || beforeEnd <= want * 60);
+            const cutByEnd = fullRun && !exitAfter(l, t) && beforeEnd !== null && beforeEnd <= want * 60;
             return { l, next: next.length, beforeEnd, verdict: cutByEnd ? 'undecided' : 'unfed' };
         });
         const unfed = judged.filter((j) => j.verdict === 'unfed');
@@ -291,10 +301,10 @@ export default {
         const fedCount = judged.length - unfed.length - undecided.length;
         // out[0] is the journal's first line (S: the unit's start), so index + 1 is the line in the saved driver.log.
         const ago = (sec) => (sec < 120 ? `${Math.round(sec)} s` : `${Math.round(sec / 6) / 10} min`);
-        const cut = (j) => `journal line ${j.l.at + 1}: ${j.beforeEnd !== null ? `${ago(j.beforeEnd)} before the run's end` : `the run ended ${j.next} food line(s) after it (no line times)`}, inside its ${want}-min window, no eat seen`;
+        const cut = (j) => `journal line ${j.l.at + 1}: ${ago(j.beforeEnd)} before the run's end, inside its ${want}-min window, no eat seen`;
         const undecidedText = undecided.length ? `${undecided.length} not decided (${undecided.map(cut).join('; ')})` : '';
         ctx.note('ateWhenLow', { low: lows.length, fed: fedCount, unfed: unfed.map((j) => j.l.at + 1),
-            undecided: undecided.map((j) => ({ line: j.l.at + 1, secondsBeforeEnd: j.beforeEnd === null ? null : Math.round(j.beforeEnd) })) });
+            undecided: undecided.map((j) => ({ line: j.l.at + 1, secondsBeforeEnd: Math.round(j.beforeEnd) })) });
         const ateDetail = lows.length === 0 ? 'the food level was never low'
             : unfed.length ? `${unfed.length} of ${lows.length} low food line(s) with no eat after them${undecided.length ? `; ${undecidedText}` : ''}`
                 : undecided.length ? `${fedCount} fed, ${undecidedText}`
