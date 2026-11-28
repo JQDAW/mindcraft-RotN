@@ -1,0 +1,76 @@
+// Soak 19 C (/home/rv/s19-plan-skills.md C, the lead's answer 5; net-forge's answers in /home/rv/s19-netforge.md, section 2).
+// After a by-hand break, the collect looked for the drop at once: 64 "[collect] no X yet" lines in soak 19, 56 of them
+// "no pickup wait; items near: none; the cell is now air". j:690-719: !collectBlocks("pyrotech:rock", 1) broke a pile,
+// "Picked up 0 items", "Collected 0", and the retry's pile was counted only later (the server had picked it up).
+// net-forge: bot.dig resolves when the STOP is sent (the cell reads air from the client's own prediction); on this server
+// the drop's spawn_entity comes before the block change, in the same tick; the server picks the drop up by itself about
+// 500-550 ms after the STOP when the bot is in reach (a collect packet naming the bot, then entity_destroy and the
+// set_slot next tick); and an accepted window click can swallow that set_slot (#664's rule). So: wait for the drop,
+// end on the held count rising (not on the entity going), name the case of a collect with the count not risen yet, and
+// send no window click inside the wait.
+
+/** spawnMs: the wait for the drop (or the count) after the dig; pickupMs: then for the count; near: from the cell's centre. */
+export const DROP_WAIT = { spawnMs: 1000, pickupMs: 1000, pollMs: 50, near: 1.5 };
+
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const at = (p) => `${p.x}, ${p.y}, ${p.z}`;
+
+/**
+ * After a by-hand dig of `block` that gave nothing at once: wait for its drop and its pickup. gained(): whether the held
+ * count of what the collect wants rose since the attempt began. pickup(): the walk to the items near (no window click);
+ * called once, after the spawn wait (at once when the count already rose). Returns {outcome, line}: outcome 'counted' (at
+ * once: no line), 'picked', 'server' (a collect naming the bot was seen, the count has not risen yet), 'left' (seen, still
+ * on the ground), 'gone' (seen, gone with no collect of the bot and no count), 'none' (no drop seen) or 'stopped'.
+ */
+export async function awaitDrop(bot, block, { gained = () => false, pickup = null, stopped = () => false } = {}) {
+    const start = Date.now();
+    const cell = block.position;
+    const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+    const doPickup = async () => { if (pickup) { try { await pickup(); } catch { /* the pickup says why */ } } };
+    if (gained()) { await doPickup(); return { outcome: 'counted', line: null }; }
+    const centre = { x: cell.x + 0.5, y: cell.y + 0.5, z: cell.z + 0.5 };
+    const nearCell = (e) => !!e && e.name === 'item' && !!e.position && dist(e.position, centre) <= DROP_WAIT.near;
+    const self = bot.entity;
+    let seen = Object.values(bot.entities ?? {}).find(nearCell) ?? null;
+    let seenAt = seen ? start : null;
+    let collectAt = null;
+    // The listeners never throw (a throwing listener would break the client's packet handling).
+    const onSpawn = (e) => { try { if (!seen && nearCell(e)) { seen = e; seenAt = Date.now(); } } catch { /* ignored */ } };
+    const onCollect = (collector, collected) => {
+        try {
+            const mine = collector === self || (collector?.id != null && collector.id === self?.id);
+            if (mine && collectAt === null && (!seen || collected === seen || collected?.id === seen?.id || nearCell(collected))) collectAt = Date.now();
+        } catch { /* ignored */ }
+    };
+    try { bot.on?.('entitySpawn', onSpawn); bot.on?.('playerCollect', onCollect); } catch { /* no events */ }
+    const ms = (t) => `${t - start} ms`;
+    const where = `[collect] the drop of ${block.name} at ${at(cell)}`;
+    try {
+        // 1. The drop's spawn, or the count rising (the server picked it up by itself). Bounded by polls as well as by
+        // the clock (a clock that stalls or jumps must not stretch the wait).
+        const polls = (ms) => Math.max(1, Math.ceil(ms / DROP_WAIT.pollMs));
+        for (let k = 0; !seen && collectAt === null && !gained() && k < polls(DROP_WAIT.spawnMs) && Date.now() - start < DROP_WAIT.spawnMs; k++) {
+            if (stopped()) return { outcome: 'stopped', line: null };
+            await wait(DROP_WAIT.pollMs);
+        }
+        if (!seen && collectAt === null && !gained()) {
+            await doPickup();
+            if (gained()) return { outcome: 'picked', line: `${where}: picked up after ${ms(Date.now())} (no drop seen)` };
+            return { outcome: 'none', line: `${where}: none after ${ms(Date.now())}` };
+        }
+        // 2. The walk to it (no window click), then the count, up to pickupMs from here.
+        await doPickup();
+        const from = Date.now();
+        for (let k = 0; !gained() && k < polls(DROP_WAIT.pickupMs) && Date.now() - from < DROP_WAIT.pickupMs; k++) {
+            if (stopped()) return { outcome: 'stopped', line: null };
+            await wait(DROP_WAIT.pollMs);
+        }
+        const seenText = seen ? `seen after ${ms(seenAt)}` : 'no drop seen';
+        if (gained()) return { outcome: 'picked', line: `${where}: ${seenText}, picked up after ${ms(Date.now())}` };
+        if (collectAt !== null) return { outcome: 'server', line: `${where}: ${seenText}, picked up by the server (its collect after ${ms(collectAt)}), inventory not updated yet` };
+        if (seen && bot.entities?.[seen.id]) return { outcome: 'left', line: `${where}: ${seenText}, not picked up (still on the ground after ${ms(Date.now())})` };
+        return { outcome: 'gone', line: `${where}: ${seenText}, gone with no pickup by the bot` };
+    } finally {
+        try { bot.removeListener?.('entitySpawn', onSpawn); bot.removeListener?.('playerCollect', onCollect); } catch { /* gone */ }
+    }
+}

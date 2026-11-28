@@ -45,9 +45,10 @@ test('S18c E: the no-yet diagnostics say how the pickup wait ended, the items ne
         entities: { 7: { name: 'item', position: new Vec3(2.5, 64, 0) }, 8: { name: 'zombie', position: new Vec3(1, 64, 0) }, 9: { name: 'item', position: new Vec3(20, 64, 0) } },
         blockAt: () => ({ name: 'air' }),
     };
-    assert.equal(skills.noYetDiagnostics(bot, new Vec3(1, 64, 0)), ' (the pickup wait: timeout after 5 s; items near: 1, the nearest 2.5 blocks away; the cell is now air)');
+    // Soak 19 C (changed on purpose, net-forge): after bot.dig the cell reads air from the client's own prediction.
+    assert.equal(skills.noYetDiagnostics(bot, new Vec3(1, 64, 0)), ' (the pickup wait: timeout after 5 s; items near: 1, the nearest 2.5 blocks away; the cell reads air (the client\'s own prediction after the dig))');
     bot.collectBlock.lastPickup = null; bot.entities = {};
-    assert.equal(skills.noYetDiagnostics(bot, new Vec3(1, 64, 0)), ' (no pickup wait; items near: none; the cell is now air)');
+    assert.equal(skills.noYetDiagnostics(bot, new Vec3(1, 64, 0)), ' (no pickup wait; items near: none; the cell reads air (the client\'s own prediction after the dig))');
 });
 
 test('S18c E: a rock pile that gives nothing: a [collect] journal line carries the diagnostics (the model\'s line unchanged); this attempt\'s own wait only', async (t) => {
@@ -61,7 +62,9 @@ test('S18c E: a rock pile that gives nothing: a [collect] journal line carries t
     await skills.collectBlock(w.bot, 'pyrotech:rock', 1);
     assert.match(w.bot.output, /Broke pyrotech_compat:rock_igneous at 1, 64, 0: no pyrotech:rock yet\./, 'the model\'s line as before');
     const diag = lines.find(l => l.startsWith('[collect] no pyrotech:rock yet'));
-    assert.match(diag, /^\[collect\] no pyrotech:rock yet from pyrotech_compat:rock_igneous at 1, 64, 0: \((no pickup wait|the pickup wait: [^;]+); items near: none; the cell is now air\)$/, diag);
+    assert.match(diag, /^\[collect\] no pyrotech:rock yet from pyrotech_compat:rock_igneous at 1, 64, 0: \((no pickup wait|the pickup wait: [^;]+); items near: none; the cell reads air \(the client's own prediction after the dig\)\)$/, diag);
+    // Soak 19 C: the drop wait's own line before it (no drop came).
+    assert.ok(lines.some(l => /^\[collect\] the drop of pyrotech_compat:rock_igneous at 1, 64, 0: none after \d+ ms$/.test(l)), lines.join('\n'));
     assert.doesNotMatch(diag, /gone after 0\.1 s/, 'not an earlier collect\'s wait');
 });
 

@@ -38,6 +38,7 @@ import settings from "../../../settings.js";
 import * as inv from './inventory_view.js';
 import { fail, resultOf, cellText } from './results.js';
 import { resultHasRoom, resultCapacity, watchCraftDrops, noRoomWhy, makeCraftRoom, freeSlotByMerge, noRoomText } from './craft_room.js';
+import { awaitDrop } from './drop_wait.js';
 
 const blockPlaceDelay = settings.block_place_delay == null ? 0 : settings.block_place_delay;
 const useDelay = blockPlaceDelay > 0;
@@ -2250,6 +2251,7 @@ async function collectBlockRun(bot, blockType, num=1, exclude=null, range=64, li
             let cancelled = false; // #356 review 1: the block's time limit passed; a fell still running ends
             const before = heldByKey();
             const allBefore = allHeld();
+            let lastDrop = null; // soak 19 C: this attempt's drop wait (awaitDrop), when it had one
             const digsFrom = bot.rotnDigs?.count ?? 0; // soak 16 (C2): the walk's own digs, named apart
             // #632 review 2 and 4 (the lead): "it gave" counts from the target's own dig (seen by the bot.dig wrapper,
             // library/hands.js) or its fell; the walk's window ends there (a fell's cuts and later digs are not the walk).
@@ -2314,7 +2316,12 @@ async function collectBlockRun(bot, blockType, num=1, exclude=null, range=64, li
                     if (!ruleTool && !avoid && (pickDug(block) || belowFloorTarget) && !(canGiveNone(block) && isHand(block))) { try { await bot.tool?.equipForBlock?.(block); } catch { /* the hand will do */ } }
                     await bot.dig(block);
                     if (run.aborted) return true; // broken; the gain is still counted below
-                    await pickupNearbyItems(bot);
+                    // Soak 19 C (the lead's answer 5): the drop comes after bot.dig resolves (it resolves when the STOP is
+                    // sent): wait for it and its pickup (DROP_WAIT: 1000 ms, then 1000 ms), ending on the held count rising,
+                    // with no window click inside the wait; the outcome in the journal (library/drop_wait.js).
+                    const gainedNow = () => Object.entries(heldByKey()).some(([k, n]) => n > (before[k] ?? 0));
+                    lastDrop = await awaitDrop(bot, block, { gained: gainedNow, pickup: () => pickupNearbyItems(bot), stopped: () => run.aborted || !!bot.interrupt_code });
+                    if (lastDrop.line) console.log(lastDrop.line);
                     return true;
                 }
                 await bot.collectBlock.collect(block);
@@ -2404,8 +2411,9 @@ async function collectBlockRun(bot, blockType, num=1, exclude=null, range=64, li
                     const pos = block.position ? ` at ${block.position.x}, ${block.position.y}, ${block.position.z}` : '';
                     const rare = baseType === 'stick' && fellsTree(block) ? ' A felled tree drops few sticks, often none.' : '';
                     log(bot, `Broke ${block.name}${pos}: no ${blockType} yet${gave}.${walked}${rare}`);
-                    // Soak 18 S18c (E): for the journal only (soak 19's evidence), not the model's text.
-                    console.log(`[collect] no ${blockType} yet from ${block.name}${pos}:${noYetDiagnostics(bot, block.position)}`);
+                    // Soak 18 S18c (E): for the journal only (soak 19's evidence), not the model's text. Soak 19 C: after a drop
+                    // wait only when it saw no drop (its own line says the rest).
+                    if (!lastDrop || lastDrop.outcome === 'none') console.log(`[collect] no ${blockType} yet from ${block.name}${pos}:${noYetDiagnostics(bot, block.position)}`);
                 }
             }
             if (run.aborted) break;
@@ -2514,7 +2522,8 @@ export function noYetDiagnostics(bot, cell) {
             .map(e => here.distanceTo(e.position)).sort((a, b) => a - b);
         parts.push(near.length ? `items near: ${near.length}, the nearest ${near[0].toFixed(1)} blocks away` : 'items near: none');
     } catch { /* no entities */ }
-    try { if (cell) parts.push(`the cell is now ${bot.blockAt(cell)?.name ?? 'unloaded'}`); } catch { /* no world */ }
+    // Soak 19 C (net-forge): after bot.dig the cell reads air from the client's own prediction, whatever the server did.
+    try { if (cell) { const name = bot.blockAt(cell)?.name ?? 'unloaded'; parts.push(`the cell reads ${name}${name === 'air' ? ' (the client\'s own prediction after the dig)' : ''}`); } } catch { /* no world */ }
     return parts.length ? ` (${parts.join('; ')})` : '';
 }
 
