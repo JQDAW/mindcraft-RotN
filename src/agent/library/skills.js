@@ -2314,6 +2314,9 @@ async function collectBlockRun(bot, blockType, num=1, exclude=null, range=64, li
                     // #665 round 2 nit 3: a pickaxe or below-floor target with no rule tool: the right tool again after the
                     // walk (it may have changed what is held), as the plugin's own mineBlock does before its dig.
                     if (!ruleTool && !avoid && (pickDug(block) || belowFloorTarget) && !(canGiveNone(block) && isHand(block))) { try { await bot.tool?.equipForBlock?.(block); } catch { /* the hand will do */ } }
+                    // #697 review 1, 6: what the bot held, and the item entities there, before the dig.
+                    const heldBeforeDig = allHeld();
+                    const itemsBeforeDig = new Set(Object.values(bot.entities ?? {}).filter(e => e?.name === 'item').map(e => e.id));
                     await bot.dig(block);
                     if (run.aborted) return true; // broken; the gain is still counted below
                     // Soak 19 C (the lead's answer 5): the drop comes after bot.dig resolves (it resolves when the STOP is
@@ -2322,7 +2325,8 @@ async function collectBlockRun(bot, blockType, num=1, exclude=null, range=64, li
                     const gainedNow = () => Object.entries(heldByKey()).some(([k, n]) => n > (before[k] ?? 0));
                     // The lead: 300 ms for the spawn of a block whose rule can give nothing (a rare-drop collect breaks many empties).
                     const spawnMs = canGiveNone(block) ? DROP_WAIT.lowSpawnMs : DROP_WAIT.spawnMs;
-                    lastDrop = await awaitDrop(bot, block, { gained: gainedNow, pickup: () => pickupNearbyItems(bot), stopped: () => run.aborted || !!bot.interrupt_code, spawnMs });
+                    const gaveNow = () => Object.entries(allHeld()).map(([k, n]) => [k, n - (heldBeforeDig[k] ?? 0)]).filter(([, d]) => d > 0);
+                    lastDrop = await awaitDrop(bot, block, { gained: gainedNow, gave: gaveNow, target: blockType, pickup: () => pickupNearbyItems(bot), stopped: () => run.aborted || !!bot.interrupt_code, spawnMs, before: itemsBeforeDig });
                     if (lastDrop.line) console.log(lastDrop.line);
                     return true;
                 }

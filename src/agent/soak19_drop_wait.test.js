@@ -19,7 +19,7 @@ const BLOCK = { name: 'pyrotech_compat:rock_igneous', position: CELL };
 
 /** A fake bot (events, entities) and the server's side of a drop, on the fake clock: spawn at `spawnMs`, its collect at
  * `collectMs` (entity_destroy with it), the count at `countMs` (the set_slot; null: swallowed by a click, #664). */
-function drop(t, { spawnMs = 300, collectMs = 850, countMs = 900, at = CELL } = {}) {
+function drop(t, { spawnMs = 300, collectMs = 850, countMs = 900, at = CELL, goneMs = null, otherMs = null } = {}) {
     t.mock.timers.reset(); // a test may stage more than one drop
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 5_000_000 });
     const bot = new EventEmitter();
@@ -32,17 +32,21 @@ function drop(t, { spawnMs = 300, collectMs = 850, countMs = 900, at = CELL } = 
     if (spawnMs !== null) setTimeout(() => { bot.entities[77] = item; bot.emit('entitySpawn', item); }, spawnMs);
     if (collectMs !== null) setTimeout(() => { bot.emit('playerCollect', bot.entity, item); delete bot.entities[77]; }, collectMs);
     if (countMs !== null) setTimeout(() => { count = 1; }, countMs);
+    if (goneMs !== null) setTimeout(() => { delete bot.entities[77]; }, goneMs); // despawned, or another player took it
+    let other = 0; // #697 review 1: a drop that is not the target (grass: plant fiber)
+    if (otherMs !== null) setTimeout(() => { other = 1; }, otherMs);
     const pickups = [];
-    return { bot, clicks, pickups, gained: () => count > 0, pickup: () => { pickups.push(Date.now()); return Promise.resolve(true); } };
+    return { bot, clicks, pickups, gained: () => count > 0, gave: () => (other ? [['pyrotech:material:12', other]] : []), pickup: () => { pickups.push(Date.now()); return Promise.resolve(true); } };
 }
 
 /** awaitDrop on the fake clock: ticks of 10 ms until it settles. */
-async function run(t, opts, spawnMs = DROP_WAIT.spawnMs) {
+async function run(t, opts, spawnMs = DROP_WAIT.spawnMs, extra = {}) {
     const d = drop(t, opts);
     let r = null;
-    awaitDrop(d.bot, BLOCK, { gained: d.gained, pickup: d.pickup, spawnMs }).then(x => { r = x; });
+    const t0 = Date.now();
+    awaitDrop(d.bot, BLOCK, { gained: d.gained, gave: d.gave, target: 'pyrotech:rock', pickup: d.pickup, spawnMs, ...extra }).then(x => { r = x; });
     for (let k = 0; k < 400 && !r; k++) { t.mock.timers.tick(10); await flush(); await flush(); }
-    return { ...d, r };
+    return { ...d, r, took: Date.now() - t0 };
 }
 
 test('soak 19 C: DROP_WAIT is the lead\'s answer 5 (1000 ms for the drop, 1000 ms for its pickup), and 300 ms for the drop of a block whose rule can give nothing', () => {
@@ -86,6 +90,49 @@ test('soak 19 C: counted at once: no wait and no line (the pickup walk once, as 
     const d = drop(t, { spawnMs: null, collectMs: null, countMs: null });
     const r = await awaitDrop(d.bot, BLOCK, { gained: () => true, pickup: d.pickup });
     assert.deepEqual([r.outcome, r.line, d.pickups.length], ['counted', null, 1]);
+});
+
+// ---- #697 review round 1 ----
+test('#697 review 1: a drop that is not the target (grass: plant fiber, about twice as often as tinder) ends the wait when it comes in: "not pyrotech:rock (it gave …)", not "inventory not updated yet"', async (t) => {
+    const { r, took } = await run(t, { collectMs: 550, countMs: null, otherMs: 600 });
+    assert.equal(r.outcome, 'other', r.line);
+    assert.match(r.line, /: seen after 3\d\d ms, picked up after 6\d\d ms, not pyrotech:rock \(it gave 1 pyrotech:material:12\)$/, r.line);
+    assert.ok(took < 700, `${took} ms (was the whole 1000 ms pickup wait)`);
+    // With nothing risen after the collect, "server" as before.
+    const s2 = await run(t, { collectMs: 550, countMs: null });
+    assert.equal(s2.r.outcome, 'server');
+});
+
+test('#697 review 2: the listeners are removed however the wait ends (picked, none, stopped, other); a stop ends it at once, said in the journal', async (t) => {
+    let bot = null;
+    for (const opts of [{}, { spawnMs: null, collectMs: null, countMs: null }, { countMs: null, otherMs: 400 }]) {
+        const d = await run(t, opts);
+        bot = d.bot;
+        assert.deepEqual([bot.listenerCount('entitySpawn'), bot.listenerCount('playerCollect')], [0, 0], JSON.stringify(opts));
+    }
+    // stopped() at 100 ms: 'stopped' well before the spawn wait's 1000 ms, a line for it, and no listener left.
+    const d = drop(t, { spawnMs: null, collectMs: null, countMs: null });
+    let r = null;
+    awaitDrop(d.bot, BLOCK, { gained: d.gained, pickup: d.pickup, stopped: () => Date.now() - 5_000_000 >= 100 }).then(x => { r = x; });
+    for (let k = 0; k < 400 && !r; k++) { t.mock.timers.tick(10); await flush(); await flush(); }
+    assert.equal(r.outcome, 'stopped');
+    assert.match(r.line, /^\[collect\] the drop of pyrotech_compat:rock_igneous at 1, 64, 0: wait stopped after 1\d\d ms$/, r.line);
+    assert.deepEqual([d.bot.listenerCount('entitySpawn'), d.bot.listenerCount('playerCollect')], [0, 0]);
+});
+
+test('#697 review 3: a drop seen, then gone with no collect of the bot and nothing risen: "gone with no pickup by the bot"', async (t) => {
+    const { r } = await run(t, { collectMs: null, countMs: null, goneMs: 500 });
+    assert.equal(r.outcome, 'gone');
+    assert.match(r.line, /: seen after 3\d\d ms, gone with no pickup by the bot$/, r.line);
+});
+
+test('#697 review 6: an item that was there before the dig is not this drop (was "seen after 0 ms")', async (t) => {
+    const d = drop(t, { spawnMs: null, collectMs: null, countMs: null });
+    d.bot.entities[55] = { id: 55, name: 'item', position: new Vec3(1.5, 64, 0.5) }; // an older drop, in the cell
+    let r = null;
+    awaitDrop(d.bot, BLOCK, { gained: d.gained, pickup: d.pickup, before: new Set([55]) }).then(x => { r = x; });
+    for (let k = 0; k < 400 && !r; k++) { t.mock.timers.tick(10); await flush(); await flush(); }
+    assert.equal(r.outcome, 'none', r.line);
 });
 
 // ---- Through the collect (skills.collectBlock), the fake world ----
@@ -139,4 +186,29 @@ test('soak 19 C (the lead): through the collect, a dead bush (its rule can give 
     await skills.collectBlock(pile.bot, 'pyrotech:rock', 1);
     const p = waitOf(/^\[collect\] the drop of pyrotech_compat:rock_igneous at /);
     assert.ok(p.length === 1 && p[0] >= 1000, `rock pile: ${p}`);
+});
+
+test('#697 review 1 through the collect: tall grass for tinder whose break gives plant fiber late: the journal says what came, not "inventory not updated yet"; the wait ends at the rise', async (t) => {
+    const lines = [];
+    t.mock.method(console, 'log', (...a) => lines.push(a.join(' ')));
+    t.mock.method(console, 'warn', () => {});
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 5: ['pyrotech:tinder', 1], 6: ['pyrotech:material', 1, 12] }, pathfinder: 'teleport', timeOfDay: 1000, onDig: () => [] });
+    w.world.set(new Vec3(1, 64, 0), 'tallgrass', 1);
+    useRegistry(t, w.bot);
+    w.bot.inventory.slots[5] = null; w.bot.inventory.slots[6] = null; // the armour slots only put tinder and plant fiber in the fake registry
+    const dig = w.bot.dig;
+    w.bot.dig = async (b) => {
+        await dig(b);
+        const item = w.addEntity({ name: 'item', type: 'object', position: new Vec3(1.5, 64, 0.5) });
+        delete w.bot.entities[item.id];
+        setTimeout(() => { w.bot.entities[item.id] = item; w.bot.emit('entitySpawn', item); }, 100);
+        setTimeout(() => { w.bot.emit('playerCollect', w.bot.entity, item); delete w.bot.entities[item.id]; w.give('pyrotech:material', 1, 12); }, 400);
+    };
+    const t0 = Date.now();
+    await skills.collectBlock(w.bot, 'pyrotech:tinder', 1, null, 64, { ...skills.COLLECT_LIMITS, freeMisses: 0, freeMissMax: 0 });
+    const line = lines.find(l => l.startsWith('[collect] the drop of tallgrass at 1, 64, 0'));
+    assert.match(line, /: seen after \d+ ms, picked up after \d+ ms, not pyrotech:tinder \(it gave 1 pyrotech:material:12\)$/, lines.join('\n'));
+    assert.ok(!lines.some(l => /inventory not updated yet/.test(l)));
+    assert.ok(Number(line.match(/picked up after (\d+) ms/)[1]) < 800, line);
+    assert.ok(Date.now() - t0 < 5000);
 });

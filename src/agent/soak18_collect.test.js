@@ -10,14 +10,12 @@ import { __setRegistryForTest } from '../utils/mcdata.js';
 import './agent.js'; // the real import order (commands/index.js first)
 import * as skills from './library/skills.js';
 import { worldSources } from './library/rotn_sources.js';
-import process from 'node:process';
 import { DROP_WAIT } from './library/drop_wait.js';
 
 // Soak 19 C: these tests are about the free misses (their counts and time cap), not the drop wait after a by-hand break
-// that gave nothing (DROP_WAIT, 1000 ms live; soak19_drop_wait.test.js): short here, so the scaled time caps hold.
-const SAVED_DROP_WAIT = { ...DROP_WAIT };
+// that gave nothing (DROP_WAIT: 300 ms or 1000 ms live; soak19_drop_wait.test.js). #697 review 5: short here for speed
+// only (their many empty breaks would each wait); node --test runs each file in its own process, so nothing is restored.
 Object.assign(DROP_WAIT, { spawnMs: 20, lowSpawnMs: 20, pickupMs: 20 });
-process.on('exit', () => Object.assign(DROP_WAIT, SAVED_DROP_WAIT));
 
 const quiet = (t) => { t.mock.method(console, 'log', () => {}); t.mock.method(console, 'warn', () => {}); };
 const useRegistry = (t, bot) => { __setRegistryForTest(bot.registry); t.after(() => __setRegistryForTest(null)); };
