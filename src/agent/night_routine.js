@@ -16,7 +16,7 @@ import { Vec3 } from 'vec3';
 import pf from 'mineflayer-pathfinder';
 import { NightClock, nightPhase, NIGHT_START, isWall, REPAIR_LABEL, BACK_AWAY_LABEL, POCKET_LABEL, BURROW_LABEL, SCROLL_LABEL, shelterShell, isFullDay, replanHold, placeableDirt } from './library/night.js';
 import { buildShelter, dirtShelterNeed, siteNeeds, siteProblem, clearSpace, isLiquid, isFalling, isEmpty, hurtsOnContact, shelterItems, softItems, woodItems, countOf, exactAt, SETTLE, heldCells, retreatPlan, backAway } from './library/shelter.js';
-import { goToGoal, descendFromTree, avoidEnemies, inShelterReach, rearmWeapon, SHELTER_FIGHT, collectBlock, pickupNearbyItems } from './library/skills.js';
+import { goToGoal, descendFromTree, avoidEnemies, inShelterReach, rearmWeapon, SHELTER_FIGHT, collectBlock, pickupNearbyItems, recentlyBlocked } from './library/skills.js';
 import { stowCarried, toolAllows, toolLevels } from './library/rotn_sources.js';
 import { carriedItems } from './library/rotn_names.js';
 import { digPit, pitOut, quickByHand, digWithin } from './library/pit.js';
@@ -26,7 +26,7 @@ import { escapedRecently, escapeFellShort, scrollRefusal, useSpawnScroll, isSpaw
 import { stairOut, DIG_OUT, WALK_EXIT } from './library/walk_exit.js';
 import { groundPlan, walkToGround, stepToDry, planText, inWater, GROUND } from './library/shelter_ground.js';
 import { escape, digWhy, surfaceTarget } from './library/escape.js';
-import { mobInShelterCells, hasWeapon, shelterEnemy, shelterTarget, threatFor, isPlayerZombie, canFightHard, maxHitOf, inMeleeReach, meleeReach, fightNumbers, fightOdds, hurtingInReach } from './library/threats.js';
+import { mobInShelterCells, hasWeapon, shelterEnemy, shelterTarget, threatFor, isPlayerZombie, canFightHard, maxHitOf, inMeleeReach, meleeReach, fightNumbers, fightOdds, hurtingInReach, BLOCKED_REASONS } from './library/threats.js';
 import { isBranch, isTrunkShell } from './library/felling.js';
 import { MAX_SAFE_DROP, isTreePart, standsOnTree } from './library/fall_safety.js';
 import { say, isGiverGoal, ownsPrompt } from './agenda_driver.js';
@@ -168,7 +168,7 @@ export function resetNight(agent, why) {
     const n = agent?._night;
     if (!n) return;
     restoreCowardice(agent, n);
-    Object.assign(n, { pit: false, pitNext: false, pitTried: false, leftDeathSpot: false, escapeSeen: false, relocTries: 0, relocPending: false, relocWaitUntil: null, descended: false, pitProgress: {}, burrowSteps: 0, burrowNoneAt: null, nightBurrowTried: null, nightBurrowWhy: null, repairFirstFor: null, fightFirstSaid: null, abortSaid: null, badCells: null, gatherTried: false, ...GROUND_CLEAR, groundSkip: [] });
+    Object.assign(n, { pit: false, pitNext: false, pitTried: false, leftDeathSpot: false, escapeSeen: false, relocTries: 0, relocPending: false, relocWaitUntil: null, descended: false, pitProgress: {}, burrowSteps: 0, burrowNoneAt: null, nightBurrowTried: null, nightBurrowWhy: null, repairFirstFor: null, fightFirstSaid: null, blockedSaid: null, abortSaid: null, badCells: null, gatherTried: false, ...GROUND_CLEAR, groundSkip: [] });
     if (n.state !== 'day') console.log(`[night] ${why}: not in a shelter any more`);
     Object.assign(n, { state: 'day', site: null, attempts: 0, nextAt: 0, checkedAt: null, duskAt: null, stopping: false, toldGiver: false, repairStall: null, digAt: null });
     Object.assign(n, { clears: [], tolerated: false, clearSaid: false, keepSaid: null, leaveFrom: null, exitTries: 0, exitAt: null, mobSince: null, mobSaid: false, closedOn: null, unsettled: 0, ...MORNING_CLEAR });
@@ -845,6 +845,12 @@ export const REARM_AFTER = [REPAIR_LABEL, BACK_AWAY_LABEL, POCKET_LABEL, BURROW_
  * within `crowd` (rotn-data: the club kills one zombie in about 7 hits; it cannot win against two).
  */
 export const FIGHT_FIRST = { range: 4, crowd: 8 };
+/**
+ * #693 round 2 review 3 (the lead's answer): a repair under hits from mobs the fight from inside could not hit (every
+ * melee mob in shelter reach recently blocked) goes on while health is above minHealth; at or below it a hit stops it.
+ */
+export const BLOCKED_REPAIR = { minHealth: 4 };
+
 /** The melee mobs (threats.shelterTarget) within range of the bot. */
 export function meleeMobsNear(bot, range = FIGHT_FIRST.crowd) {
     const here = bot?.entity?.position;
@@ -1630,7 +1636,7 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
         if (spent) n.lastShelter = spent.clone?.() ?? spent;
         n.state = 'day';
         restoreCowardice(agent, n);
-        Object.assign(n, { sealedShaft: false, sealClimbTried: false, pitTried: false, leftDeathSpot: false, escapeSeen: false, relocTries: 0, relocPending: false, relocWaitUntil: null, descended: false, pitProgress: {}, leaveFrom: null, burrowSteps: 0, burrowNoneAt: null, nightBurrowTried: null, nightBurrowWhy: null, repairFirstFor: null, fightFirstSaid: null, abortSaid: null, badCells: null, gatherTried: false, ...GROUND_CLEAR, groundSkip: [] });
+        Object.assign(n, { sealedShaft: false, sealClimbTried: false, pitTried: false, leftDeathSpot: false, escapeSeen: false, relocTries: 0, relocPending: false, relocWaitUntil: null, descended: false, pitProgress: {}, leaveFrom: null, burrowSteps: 0, burrowNoneAt: null, nightBurrowTried: null, nightBurrowWhy: null, repairFirstFor: null, fightFirstSaid: null, blockedSaid: null, abortSaid: null, badCells: null, gatherTried: false, ...GROUND_CLEAR, groundSkip: [] });
         line(agent, '[night] morning: back to work');
         return null;
     }
@@ -2264,7 +2270,20 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
             // an opening cell); one behind a wall or above a hole shelter does not hold the repair off.
             const one = meleeNear.length === 1 ? meleeNear[0] : null;
             const same = (a, b) => !!a && !!b && (a === b || (a.id != null && a.id === b.id));
-            const fightable = !!one && (same(inReach, one) || held.some(h => same(h.mob, one)));
+            // Soak 19 (A, the lead's answer 2): nor one the fight in place could not hit (in reach but out of sight or beyond the
+            // attack reach from inside): 15:48:37-15:53:34 the fight first held the repair off for 5 min while every fight
+            // ended "in reach but out of sight". #693 review 3 (the lead's decision): a mob backed off from within the last
+            // 2 min (skills.recentlyBlocked), also when a hurt ended that back-off: the #580 order below (the repair first; a
+            // closed shelter stops its hits). #693 review 7: on nightTick's clock.
+            const blocked = one ? (ops.recentlyBlocked ?? recentlyBlocked)(bot, one, now) : null;
+            const fightable = !!one && !blocked && (same(inReach, one) || held.some(h => same(h.mob, one)));
+            // #693 review 5, 6: said once per back-off (not again each time the fight-first line comes between), and only
+            // where the fight first would have applied (armed, no other threat, above its hit); review 4: the record's reason.
+            const blockedKey = blocked ? `${one.id ?? ''}:${blocked.n}` : null;
+            if (blocked && armed && !other && !low(one) && !(n.blockedSaid ??= new Set()).has(blockedKey)) {
+                n.blockedSaid.add(blockedKey);
+                line(agent, `[night] ${aMob(one.name ?? 'hostile mob')} at ${at(one.position.floored())} is in reach but the fight from inside could not hit it (${BLOCKED_REASONS[blocked.reason] ?? blocked.reason}): not fighting it first; the shelter is open at ${need.todo.map(at).join('; ')}`);
+            }
             if (armed && !other && one && !low(one) && fightable && one.position && bot.entity.position.distanceTo(one.position) <= FIGHT_FIRST.range) {
                 // Soak 12 (D4): said only when the fight in place can reach it (modes.fightInShelter takes only a
                 // mob inShelterReach); 14:44:03 said "fighting it from the shelter first" of a zombie above the
@@ -2277,6 +2296,8 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                     if (n.fightFirstSaid !== said) {
                         n.fightFirstSaid = said;
                         line(agent, `[night] armed, health ${Math.round(bot.health)} above the ${maxHitOf(one)} ${aMob(one.name ?? 'hostile mob')} may hit for, and the only melee mob near: fighting it from the shelter first, then the repair`);
+                        // Soak 19 (A): which cells are open (15:48:37 named none); its own line, so the line above stays as the soak 11 tests read it.
+                        line(agent, `[night] the shelter is open at ${need.todo.map(at).join('; ')} (the fight first; the repair after)`);
                     }
                     return 'night:inside';
                 }
@@ -2361,7 +2382,22 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
             const skipKeys = new Set(skip.map(key3));
             const abort = () => {
                 const hitter = Number.isFinite(bot.health) && Number.isFinite(startHealth) && bot.health < startHealth ? ops.mobInReach?.(bot) : null;
+                // #693 review 3 (the lead's decision): a hit while every melee mob in shelter reach is one the fight from
+                // inside could not hit within the last 2 min (recentlyBlocked) does not stop the repair (stopping it to fight
+                // that mob is the soak 19 loop again, a repair started and stopped at every hit): closing the shelter stops
+                // its hits. #693 round 2 review 1: every one, not the nearest only (a blocked zombie nearest and another in
+                // sight hitting: the soak 11 A1 stop holds for that one). #693 round 2 review 3 (the lead's answer): at a
+                // health its next hit may take, the stop made a repair restart loop (a repair started and stopped at every
+                // hit, 50 in 50 s: the way out had been tried, and the cornered hand fight skips the blocked mob), so the
+                // repair goes on above BLOCKED_REPAIR.minHealth (4); at or below it a hit stops it as before.
+                const inShelterReachOf = ops.inShelterReach ?? inShelterReach;
+                const reachable = hitter ? (ops.meleeNear ?? meleeMobsNear)(bot, FIGHT_FIRST.crowd).filter(m => inShelterReachOf(bot, m)) : [];
+                const allBlocked = reachable.length > 0 && reachable.every(m => (ops.recentlyBlocked ?? recentlyBlocked)(bot, m));
+                if (hitter && allBlocked && bot.health > BLOCKED_REPAIR.minHealth) return heldAbort();
                 if (hitter) return `hit by ${aMob(hitter.name ?? 'hostile mob')}`;
+                return heldAbort();
+            };
+            const heldAbort = () => {
                 const held = (ops.heldCells?.(bot, n.site, need.todo) ?? []).find(h => shelterTarget(h.mob) && !skipKeys.has(key3(h.cell)));
                 return held ? `${aMob(held.mob.name ?? 'hostile mob')} in the opening at ${at(held.cell)}` : null;
             };
