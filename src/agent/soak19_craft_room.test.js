@@ -448,3 +448,29 @@ test('#696 round 2 review 6: a merge the server rejects once goes through the re
     assert.deepEqual([b.calls, b.dropped, count(w, 'dirt')], [[2], [], 2]);
     assert.ok(Date.now() - t0 <= RESYNC_MS + 2000);
 });
+
+// ---- #696 round 3 nits (in C) ----
+test('#696 round 3 nit 1: a craft the ingredients limit to 0 (a variant mismatch) is a fail with code missing, so K1\'s [result] and Recent failures have it; no craft', async (t) => {
+    quiet(t);
+    const w = fakeWorld({ slots: { 9: ['log', 4, 1] } }); // spruce logs; the recipe asks for oak (meta 0)
+    useRegistry(t, w.bot);
+    const { calls } = withRecipe(w, { result: 'planks', input: 'log', inputMeta: 0, per: 1, gives: 4 });
+    const r = await skills.craftRecipeResult(w.bot, 'planks', 2);
+    assert.deepEqual([r.ok, r.code, calls], [false, 'missing', []], w.bot.output);
+    assert.match(r.why, /^Not enough log(:0)? to craft 2, crafted 0\./, r.why);
+    assert.equal(w.bot.rotnFail.code, 'missing');
+});
+
+test('#696 round 3 nit 2: the cobble path makes at most one merge per call: two rock kinds with no cobble room and two mergeable pairs: one merge line; the second kind is not crafted (its cobble has no room)', async (t) => {
+    const lines = quiet(t);
+    const w = fakeWorld({ slots: { ...fullInventory([['pyrotech_compat:rock_igneous', 5, 2], ['pyrotech_compat:rock_igneous', 5, 6], ['sand', 5], ['sand', 6], ['gravel', 3], ['gravel', 4]]), 5: ['undergroundbiomes:igneous_cobble', 1, 2] } });
+    useRegistry(t, w.bot);
+    w.bot.inventory.slots[5] = null; // the armour slot only put the cobble in the fake registry
+    const crafted = [];
+    w.bot.craft = cobbleCraft(w, crafted);
+    const r = await skills.craftRecipeResult(w.bot, 'cobblestone', 2);
+    assert.equal(r.ok, true, w.bot.output);
+    assert.equal(lines.filter(l => l.startsWith('[inventory] full: merged')).length, 1, lines.join('\n'));
+    assert.equal(crafted.length, 1, `${crafted}`);
+    assert.match(w.bot.output, /Made 1 of 2 cobblestone; 1 more needs a free slot first/);
+});

@@ -10,6 +10,12 @@ import { __setRegistryForTest } from '../utils/mcdata.js';
 import './agent.js'; // the real import order (commands/index.js first)
 import * as skills from './library/skills.js';
 import { worldSources } from './library/rotn_sources.js';
+import { DROP_WAIT } from './library/drop_wait.js';
+
+// Soak 19 C: these tests are about the free misses (their counts and time cap), not the drop wait after a by-hand break
+// that gave nothing (DROP_WAIT: 300 ms or 1000 ms live; soak19_drop_wait.test.js). #697 review 5: short here for speed
+// only (their many empty breaks would each wait); node --test runs each file in its own process, so nothing is restored.
+Object.assign(DROP_WAIT, { spawnMs: 20, lowSpawnMs: 20, pickupMs: 20 });
 
 const quiet = (t) => { t.mock.method(console, 'log', () => {}); t.mock.method(console, 'warn', () => {}); };
 const useRegistry = (t, bot) => { __setRegistryForTest(bot.registry); t.after(() => __setRegistryForTest(null)); };
@@ -64,7 +70,9 @@ test('S18b: free misses stop counting after freeMissMs from the first; then a ze
     const w = grassField({ every: 1000, onEach: () => { now += 10_000; } }); // each break takes 10 s
     useRegistry(t, w.bot);
     t.mock.method(Date, 'now', () => now);
-    await skills.collectBlock(w.bot, 'pyrotech:tinder', 3, null, 64, { ...skills.COLLECT_LIMITS, totalMs: 1e12, blockMs: 1e12 });
+    // Soak 19 C: no limits, within setTimeout's 2^31-1 ms (1e12 overflows and fires at once; the drop wait's own timers
+    // now run inside the break, so that showed).
+    await skills.collectBlock(w.bot, 'pyrotech:tinder', 3, null, 64, { ...skills.COLLECT_LIMITS, totalMs: 2e9, blockMs: 2e9 });
     // 3 min of free misses at 10 s each (about 18), then the zero breaks use the attempts: 3 + 18 = 21 (#686 review 3: a tight bound).
     assert.ok(w.digs() >= 20 && w.digs() <= 23, `${w.digs()} breaks`);
 });
