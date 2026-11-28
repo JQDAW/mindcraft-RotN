@@ -41,7 +41,8 @@ const REAL_NEARBY = ['Agent executed: !nearbyBlocks and got: ', 'NEARBY_BLOCKS',
  * opt.nRestartsAt (minute when systemd restarts it); opt.agentRestartAt (an agent_process restart line); opt.leaveAt
  * (minute the bot leaves for good); opt.noAgenda; opt.lowFood (food drops to it once); opt.noEatAfterLow;
  * opt.lateLow ({at, eatAt}: a low line at minute `at`, an eat at `eatAt`, each with its own time);
- * opt.deaths (minutes of deaths); opt.unreported (deaths with no report); opt.unitBot; opt.unitActive;
+ * opt.noFoodAfter (no food line after that minute); opt.restartLineAt (a systemd "Starting mindcraft-rotn@" line then);
+ * opt.noLineTimes (timedLines() gives no times); opt.deaths (minutes of deaths); opt.unreported (deaths with no report); opt.unitBot; opt.unitActive;
  * opt.nearbyAt (minute of the !nearbyBlocks result, default 3); opt.sameLineHeader; opt.nearbyNone (an empty result first);
  * opt.costUsd (per completion, default 0.0002); opt.unknownCost (one completion's cost unknown); opt.noUsage;
  * opt.refreshFailAt (minute from which journal reads fail; opt.refreshOkAt, the minute they work again). As in the
@@ -93,6 +94,7 @@ function sim(opt = {}) {
         }
         for (let m = 1; m <= 125; m++) {
             if (opt.leaveAt && m > opt.leaveAt) break; // a bot that has left writes no more food lines
+            if (opt.noFoodAfter !== undefined && m > opt.noFoodAfter) continue; // no food line after this minute
             at(m, `food${m}`, () => jr(`[survival] food ${opt.lowFood !== undefined && m === 50 ? opt.lowFood : 18} health 20 (${opt.lowFood !== undefined && m === 50 ? 'low' : 'check'})`));
             // the eat at 51.5 min, in time order with the food lines (a sample writes all lines that came due since the last one)
             if (m === 51 && opt.lowFood !== undefined && !opt.noEatAfterLow) at(51.5, 'eat', () => jr('[survival] ate minecraft:bread:0 food 5->10'));
@@ -115,6 +117,7 @@ function sim(opt = {}) {
         for (const d of opt.deaths ?? []) at(d, `death${d}`, () => { jr('[death] died at 1, 64, 2; waiting for the respawn'); if (!(opt.unreported ?? []).includes(d)) jr('[death] died at 1, 64, 2 (Zombie); lost 3 minecraft:dirt:0'); });
         if (opt.agentRestartAt) at(opt.agentRestartAt, 'arestart', () => jr(`[agent_process] ${NAME}: network; restarting in 10 s.`));
         if (opt.nRestartsAt) at(opt.nRestartsAt, 'nrestart', () => { unit.nrestarts++; });
+        if (opt.restartLineAt) at(opt.restartLineAt, 'restartLine', () => jr('Starting mindcraft-rotn@frcfld.service - Mindcraft RotN bot frcfld...'));
         if (opt.trap) {
             const { at: from, minutes, died } = opt.trap;
             for (let k = 0; k <= minutes; k++) {
@@ -149,7 +152,7 @@ function sim(opt = {}) {
         ...(opt.driver ? {} : { kind: 'service', bot: opt.unitBot ?? 'frcfld',
             refresh: () => { advance(); return read() ? Promise.resolve() : Promise.reject(new Error("service journal: 'journal frcfld' exited 255")); } }),
         start() { started = t; unit.state = 'active'; jr('Starting mindcraft-rotn@frcfld.service - Mindcraft RotN bot frcfld...'); return Promise.resolve(); },
-        ...(opt.driver ? {} : { timedLines: () => { advance(); read(); return cache.map((msg, i) => ({ n: i + 1, t: cacheT[i], msg })); } }),
+        ...(opt.driver ? {} : { timedLines: () => { advance(); read(); return opt.noLineTimes ? [] : cache.map((msg, i) => ({ n: i + 1, t: cacheT[i], msg })); } }),
         alive() { advance(); if (!opt.driver && !statusOk()) stateUnknown = stateUnknown ?? { since: `minute ${Math.round(sinceStart())}`, failures: 3 }; return statusOk() && unit.state === 'active'; },
         needsStop: () => unit.state === 'active',
         exitCode: () => null,
@@ -304,6 +307,26 @@ describe('g4-soak-2h on a simulated service', () => {
         const ate = byName(await run(sim({ lateLow: { at: end, eatAt: end + 0.3 } }))).ate_when_low;
         assert.equal(ate.pass, true, ate.detail);
         assert.equal(ate.detail, 'ate after each of 1 low food line(s)');
+    });
+
+    test('ate_when_low, #694 re-review: a unit restart in the window is an exit (a journal start line, or NRestarts); a line with no time is unfed; a short window\'s eat counts only within 5 min', async () => {
+        const end = 120 + 20 / 60 - 57 / 60; // 57 s before the simulated run's end, as above
+        const unfed = (r) => { const c = byName(r).ate_when_low; assert.equal(c.pass, false, c.detail); assert.equal(c.detail, '1 of 1 low food line(s) with no eat after them'); assert.deepEqual(r.notes.ateWhenLow.undecided, []); };
+        // a systemd restart after the low line, with no [agent_process] line (an OOM kill): its new "Starting" line
+        unfed(await run(sim({ lateLow: { at: end }, restartLineAt: end + 0.2 })));
+        // the same seen only as an NRestarts change at the next sample
+        const nr = await run(sim({ lateLow: { at: end }, nRestartsAt: 120 }));
+        unfed(nr);
+        assert.match(byName(nr).no_crash.detail, /NRestarts 0 -> 1/);
+        // no line times (as on T): the distance to the end is unknown, so unfed
+        unfed(await run(sim({ lateLow: { at: end }, noLineTimes: true })));
+        // a short window (no food line after the low line), an eat 6 min after it, before the run's end: not its eat
+        const late = await run(sim({ lateLow: { at: 113.2, eatAt: 119.2 }, noFoodAfter: 113 }));
+        unfed(late);
+        // control: the same eat 4 min after it counts
+        const soon = byName(await run(sim({ lateLow: { at: 113.2, eatAt: 117.2 }, noFoodAfter: 113 }))).ate_when_low;
+        assert.equal(soon.pass, true, soon.detail);
+        assert.equal(soon.detail, 'ate after each of 1 low food line(s)');
     });
 
     test('deaths (#5, as in #6): each reported passes; an unreported one fails', async () => {
