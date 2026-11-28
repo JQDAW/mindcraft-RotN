@@ -12,6 +12,7 @@ import { nightTick, nightState, resetNight, isFullDay, resumeNightGoal, digOut, 
 import settings from './settings.js';
 import { autonomyTick } from './priority.js';
 import { maxHitOf } from './library/threats.js';
+import { noteShelterBlocked } from './library/skills.js';
 import { shelterQuiet, SHELTER_QUIET_MODES, __modeForTest } from './modes.js';
 import { NIGHT_START, TICKS_PER_MIN } from './library/night.js';
 import { PIT, DIG_STALL } from './library/pit.js';
@@ -3895,6 +3896,36 @@ test('soak 12 (D4): the only melee mob holds an opening but is out of the shelte
     assert.equal(s.agent.chat.filter(l => /out of the shelter fight's reach/.test(l)).length, 1, s.agent.chat.join('\n'));
     assert.ok(s.agent.chat.includes('[night] a zombie at 3, 64, 0 is the only melee mob near, but out of the shelter fight\'s reach (3.2 blocks, it reaches 3): not fighting it first'), s.agent.chat.join('\n'));
     assert.ok(s.o.repairs.length >= 1, 'the repair of the cells it does not hold');
+});
+
+// Soak 19 (A, rotn-v0.1.25, 15:48:37-15:53:34, the lead's answer 2): the hole shelter at -82, 65, 92 open, one zombie at
+// -83, 65, 91 (diagonal, behind the corner: in the fight's reach, out of sight). "fighting it from the shelter first,
+// then the repair" held the repair off for 5 min while every fight from inside ended "in reach but out of sight".
+// Here SITE is the bot's cell and the zombie the diagonal one; the opening is the east wall (heldSetup).
+test('soak 19 (A) replay: the only melee mob in reach but under the out-of-sight back-off: not the fight first; the #580 order repairs; said once, naming the open cells', async (t) => {
+    quiet(t);
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(-0.5, 64, -0.5) };
+    const setup = (blocked) => {
+        const s = heldSetup({ weapon: true, plan: false, held: 'none' });
+        s.o.meleeNear = () => [zombie];
+        s.o.mobInReach = () => zombie;
+        s.o.repairBlocks = () => 4;
+        if (blocked) noteShelterBlocked(s.agent.bot, zombie, 'sight');
+        return s;
+    };
+    const s = setup(true);
+    await breachAt(s);
+    nightTick(s.agent, { now: 2 * CHECK_MS, ops: s.o });
+    await settle(s.agent);
+    assert.ok(!s.agent.chat.some(l => /fighting it from the shelter first/.test(l)), s.agent.chat.join('\n'));
+    assert.ok(s.o.repairs.length >= 1, 'repaired: ' + s.agent.chat.join('\n'));
+    assert.equal(s.agent.chat.filter(l => l === '[night] a zombie at -1, 64, -1 is in reach but the fight from inside could not hit it (out of sight): not fighting it first; the shelter is open at 1, 64, 0; 1, 65, 0').length, 1, s.agent.chat.join('\n'));
+    // Not backed off (the fight may hit it): the fight first, as soak 11 (A2), and its open cells named once.
+    const f = setup(false);
+    await breachAt(f);
+    assert.deepEqual(f.o.repairs, []);
+    assert.ok(f.agent.chat.some(l => /fighting it from the shelter first, then the repair$/.test(l)), f.agent.chat.join('\n'));
+    assert.equal(f.agent.chat.filter(l => l === '[night] the shelter is open at 1, 64, 0; 1, 65, 0 (the fight first; the repair after)').length, 1, f.agent.chat.join('\n'));
 });
 
 test('#592 review nit 6: armed, a zombie in the roof cell over the bot, the shelter open beside: the fight first (cornered), not a re-seal try', async (t) => {

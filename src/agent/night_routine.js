@@ -16,7 +16,7 @@ import { Vec3 } from 'vec3';
 import pf from 'mineflayer-pathfinder';
 import { NightClock, nightPhase, NIGHT_START, isWall, REPAIR_LABEL, BACK_AWAY_LABEL, POCKET_LABEL, BURROW_LABEL, SCROLL_LABEL, shelterShell, isFullDay, replanHold, placeableDirt } from './library/night.js';
 import { buildShelter, dirtShelterNeed, siteNeeds, siteProblem, clearSpace, isLiquid, isFalling, isEmpty, hurtsOnContact, shelterItems, softItems, woodItems, countOf, exactAt, SETTLE, heldCells, retreatPlan, backAway } from './library/shelter.js';
-import { goToGoal, descendFromTree, avoidEnemies, inShelterReach, rearmWeapon, SHELTER_FIGHT, collectBlock, pickupNearbyItems } from './library/skills.js';
+import { goToGoal, descendFromTree, avoidEnemies, inShelterReach, rearmWeapon, SHELTER_FIGHT, collectBlock, pickupNearbyItems, shelterBlocked } from './library/skills.js';
 import { stowCarried, toolAllows, toolLevels } from './library/rotn_sources.js';
 import { carriedItems } from './library/rotn_names.js';
 import { digPit, pitOut, quickByHand, digWithin } from './library/pit.js';
@@ -2264,7 +2264,15 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
             // an opening cell); one behind a wall or above a hole shelter does not hold the repair off.
             const one = meleeNear.length === 1 ? meleeNear[0] : null;
             const same = (a, b) => !!a && !!b && (a === b || (a.id != null && a.id === b.id));
-            const fightable = !!one && (same(inReach, one) || held.some(h => same(h.mob, one)));
+            // Soak 19 (A, the lead's answer 2): nor one the fight in place could not hit (out of sight from inside, under its
+            // back-off, skills.shelterBlocked): 15:48:37-15:53:34 the fight first held the repair off for 5 min while every
+            // fight ended "in reach but out of sight". Such a mob gets the #580 order below (the repair first).
+            const blocked = !!one && !!(ops.shelterBlocked ?? shelterBlocked)(bot, one);
+            const fightable = !!one && !blocked && (same(inReach, one) || held.some(h => same(h.mob, one)));
+            if (blocked && n.fightFirstSaid !== `blocked:${one.id ?? ''}`) {
+                n.fightFirstSaid = `blocked:${one.id ?? ''}`;
+                line(agent, `[night] ${aMob(one.name ?? 'hostile mob')} at ${at(one.position.floored())} is in reach but the fight from inside could not hit it (out of sight): not fighting it first; the shelter is open at ${need.todo.map(at).join('; ')}`);
+            }
             if (armed && !other && one && !low(one) && fightable && one.position && bot.entity.position.distanceTo(one.position) <= FIGHT_FIRST.range) {
                 // Soak 12 (D4): said only when the fight in place can reach it (modes.fightInShelter takes only a
                 // mob inShelterReach); 14:44:03 said "fighting it from the shelter first" of a zombie above the
@@ -2277,6 +2285,8 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                     if (n.fightFirstSaid !== said) {
                         n.fightFirstSaid = said;
                         line(agent, `[night] armed, health ${Math.round(bot.health)} above the ${maxHitOf(one)} ${aMob(one.name ?? 'hostile mob')} may hit for, and the only melee mob near: fighting it from the shelter first, then the repair`);
+                        // Soak 19 (A): which cells are open (15:48:37 named none); its own line, so the line above stays as the soak 11 tests read it.
+                        line(agent, `[night] the shelter is open at ${need.todo.map(at).join('; ')} (the fight first; the repair after)`);
                     }
                     return 'night:inside';
                 }

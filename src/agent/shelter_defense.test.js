@@ -14,7 +14,7 @@ import { setImmediate } from 'node:timers';
 import { __setRegistryForTest } from '../utils/mcdata.js';
 import './agent.js'; // the real import order (commands/index.js first)
 import { __modeForTest, __resetThreatLease } from './modes.js';
-import { SHELTER_FIGHT } from './library/skills.js';
+import { SHELTER_FIGHT, noteShelterBlocked, shelterBlocked } from './library/skills.js';
 import { HEAD_DIG } from './modes.js';
 import { REPAIR_LABEL, resetNight } from './night_routine.js';
 import { maxHitOf } from './library/threats.js';
@@ -1068,4 +1068,88 @@ test('#593 review 9: during the respawn escape, lava at the feet still acts (the
         inventory: { ...bot.inventory, findInventoryItem: () => null }, findBlocks: () => [], findBlock: () => null });
     await selfPreservation(agent);
     assert.deepEqual(ran, ['mode:self_preservation'], 'the lava branch acted');
+});
+
+// ---- Soak 19 (A, rotn-v0.1.25, 15:48:41-15:53:34): the fight from the hole shelter at -82, 65, 92 ----
+// The zombie stood at -83, 65, 91, diagonal to the bot's cell and behind its corner, 1.4 blocks away: in the
+// shelter fight's reach (3), out of Better Combat's sight. Each fight ended "No swing went out from inside the
+// shelter, stopped: the zombie is in reach but out of sight for 3 s"; after the 1.5 s rest the same zombie was
+// taken again, about 62 times (forge-bridge's sight count 85 -> 900). Now that mob is backed off from.
+
+/** The soak 19 cells: the bot at -82, 65, 92 (its feet), the zombie at -83, 65, 91; every hit refused for sight. */
+function soak19(t, { others = [] } = {}) {
+    const logs = [];
+    t.mock.method(console, 'log', (...a) => logs.push(a.join(' ')));
+    const saved = { ...SHELTER_FIGHT };
+    t.after(() => Object.assign(SHELTER_FIGHT, saved));
+    Object.assign(SHELTER_FIGHT, { swingMs: 10, blockedWaitMs: 20, blockedMs: 200, restMs: 0, maxMs: 60_000, backoffMs: 1000, backoffMaxMs: 4000 });
+    const fake = shelter({ killAfter: 1e9, others });
+    fake.self.position = new Vec3(-81.5, 65, 92.5);
+    fake.bot.entities[1].position = new Vec3(-82.5, 65, 91.5);
+    for (const o of others) o.position = o.position ?? new Vec3(-80.5, 65, 92.5);
+    fake.tries = [];
+    fake.bot.attack = (e) => {
+        fake.tries.push(e.id);
+        return Promise.resolve(e.id === 1 ? { sent: false, path: null, waitedMs: 0, reason: 'sight' } : { sent: true, path: 'bettercombat', waitedMs: 0 });
+    };
+    return { ...fake, logs };
+}
+
+test('soak 19 (A) replay at -82, 65, 92: a zombie in reach but out of sight is backed off from (30 s doubling to 2 min; here 1 s, 2 s): 2 fights in 2.5 s, not one every rest', async (t) => {
+    assert.deepEqual([SHELTER_FIGHT.backoffMs, SHELTER_FIGHT.backoffMaxMs, SHELTER_FIGHT.backoffMoved], [30_000, 120_000, 1], 'the lead\'s answer 2');
+    const { agent, bot, logs } = soak19(t);
+    assert.ok(Math.abs(bot.entity.position.distanceTo(bot.entities[1].position) - Math.SQRT2) < 1e-9, '1.4 blocks, in the fight\'s reach');
+    const end = Date.now() + 2500;
+    while (Date.now() < end) {
+        await selfDefense(agent);
+        await new Promise(r => setTimeout(r, 20));
+    }
+    const starts = logs.filter(l => l.startsWith('[survival] fight start zombie (shelter)'));
+    assert.equal(starts.length, 2, logs.join('\n'));
+    assert.match(bot.output, /No swing went out from inside the shelter, stopped: the zombie is in reach but out of sight for 0\.2 s\./);
+    assert.deepEqual(logs.filter(l => l.startsWith('[shelter] ')), [
+        '[shelter] zombie#1 in reach but out of sight from inside: not fighting it for 1 s (try 1)',
+        '[shelter] zombie#1 in reach but out of sight from inside: not fighting it for 2 s (try 2)',
+    ]);
+    assert.equal(bot.rotnShelterBlocked.n, 2);
+});
+
+test('soak 19 (A): the back-off ends on a hurt after it began, the mob moving 1 block or more, or its time; a back-off ended early starts again at try 1; the cap is backoffMaxMs', (t) => {
+    t.mock.method(console, 'log', () => {});
+    const bot = { lastDamageTime: -1e9 };
+    const z = { id: 5, name: 'zombie', position: new Vec3(-82.5, 65, 91.5) };
+    const b = noteShelterBlocked(bot, z, 'sight', 1000);
+    assert.deepEqual({ ...b, pos: { ...b.pos } }, { id: 5, name: 'zombie', reason: 'sight', at: 1000, pos: { x: -82.5, y: 65, z: 91.5 }, n: 1, ms: 30_000 });
+    assert.ok(shelterBlocked(bot, z, 30_999));
+    assert.equal(shelterBlocked(bot, z, 31_000), null, 'its time');
+    assert.equal(shelterBlocked(bot, { ...z, id: 6 }, 2000), null, 'another mob');
+    assert.ok(shelterBlocked(bot, { ...z, position: new Vec3(-82.5, 65, 92.4) }, 2000), '0.9 blocks: still');
+    assert.equal(shelterBlocked(bot, { ...z, position: new Vec3(-82.5, 65, 92.5) }, 2000), null, 'moved 1 block');
+    bot.lastDamageTime = 1500;
+    assert.equal(shelterBlocked(bot, z, 2000), null, 'hurt after it began');
+    assert.equal(noteShelterBlocked(bot, z, 'sight', 40_000).n, 1, 'ended by the hurt: try 1 again');
+    let at = 40_000;
+    const ms = [];
+    for (let i = 0; i < 4; i++) { at += bot.rotnShelterBlocked.ms; ms.push(noteShelterBlocked(bot, z, 'sight', at).ms); }
+    assert.deepEqual(ms, [60_000, 120_000, 120_000, 120_000], 'each that ran out doubles, to the cap');
+    assert.equal(noteShelterBlocked(bot, { ...z, position: new Vec3(-80.5, 65, 91.5) }, at + 120_000).n, 1, 'moved: try 1');
+});
+
+test('soak 19 (A): during the back-off another zombie in reach and in sight is fought; the blocked one is never swung at; a hurt ends it and the next swing clears it', async (t) => {
+    const other = { id: 2, name: 'zombie', type: 'mob', height: 1.8, position: new Vec3(-80.5, 65, 92.5) };
+    const { agent, bot, tries } = soak19(t, { others: [other] });
+    noteShelterBlocked(bot, bot.entities[1], 'sight');
+    SHELTER_FIGHT.maxSwings = 2;
+    await selfDefense(agent);
+    assert.ok(tries.length >= 1 && tries.every(id => id === 2), JSON.stringify(tries));
+    assert.match(bot.output, /Fought from inside the shelter: 2 swings/);
+    // Hurt: the back-off is over; a swing that goes out at it clears the record.
+    delete bot.entities[2];
+    tries.length = 0;
+    bot.lastDamageTime = Date.now() + 1;
+    bot.attack = (e) => { tries.push(e.id); return Promise.resolve({ sent: true, path: 'bettercombat', waitedMs: 0 }); };
+    bot.rotnFightEndedAt = 0;
+    await selfDefense(agent);
+    assert.equal(tries[0], 1);
+    assert.equal(bot.rotnShelterBlocked, null);
 });

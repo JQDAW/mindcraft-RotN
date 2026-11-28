@@ -1347,12 +1347,46 @@ export async function defendSelf(bot, range=9, isEnemy=(entity) => mc.isHostile(
  * again every blockedWaitMs, and after blockedMs of nothing but those it ends ("in reach but out of
  * sight"), so the night routine's re-seal and burrow can act; the bot cannot step out of its cell.
  */
-export const SHELTER_FIGHT = { reach: 3, swingMs: null, maxMs: 6000, maxSwings: 8, sameTargetSwings: 4, restMs: 1500, unsentMax: 3, blockedWaitMs: 250, blockedMs: 3000 };
+export const SHELTER_FIGHT = { reach: 3, swingMs: null, maxMs: 6000, maxSwings: 8, sameTargetSwings: 4, restMs: 1500, unsentMax: 3, blockedWaitMs: 250, blockedMs: 3000,
+    backoffMs: 30_000, backoffMaxMs: 120_000, backoffMoved: 1 };
 
 
 /** Whether an entity is within SHELTER_FIGHT.reach of the bot's feet. */
 export function inShelterReach(bot, entity) {
     return !!entity?.position && bot.entity.position.distanceTo(entity.position) <= SHELTER_FIGHT.reach;
+}
+
+/**
+ * Soak 19 (A, 15:48:41-15:53:34, the lead's answer 2): a fight from the shelter that ended on refused hits only
+ * ('sight' or 'reach', BLOCKED_REASONS) with no swing at that mob. The zombie stood behind the corner, 1.4 blocks away;
+ * after each 3 s fight and the 1.5 s rest the same zombie was taken again, about 62 times, and the night routine's
+ * fight-first held the repair off all along. That mob is not fought from the shelter for SHELTER_FIGHT.backoffMs
+ * (doubling for each back-off that ran out on the same mob, up to backoffMaxMs); the back-off ends early on a hurt
+ * after it began, or when the mob moved backoffMoved blocks or more. Other mobs are still fought. One
+ * "[shelter]" line per back-off. Kept as bot.rotnShelterBlocked {id, name, reason, at, pos, n, ms}.
+ */
+export function noteShelterBlocked(bot, enemy, reason, now = Date.now()) {
+    if (!bot || !enemy) return null;
+    const prev = bot.rotnShelterBlocked;
+    const ranOut = !!prev && prev.id === enemy.id && now - prev.at >= prev.ms && !hurtSince(bot, prev.at) && !movedFrom(enemy, prev.pos);
+    const n = ranOut ? prev.n + 1 : 1;
+    const ms = Math.min(SHELTER_FIGHT.backoffMs * 2 ** (n - 1), SHELTER_FIGHT.backoffMaxMs);
+    const p = enemy.position;
+    bot.rotnShelterBlocked = { id: enemy.id, name: enemy.name ?? 'mob', reason, at: now, pos: p ? { x: p.x, y: p.y, z: p.z } : null, n, ms };
+    console.log(`[shelter] ${enemy.name ?? 'mob'}#${enemy.id} in reach but ${BLOCKED_REASONS[reason] ?? reason} from inside: not fighting it for ${secsText(ms)} (try ${n})`);
+    return bot.rotnShelterBlocked;
+}
+
+const hurtSince = (bot, at) => Number.isFinite(bot?.lastDamageTime) && bot.lastDamageTime > at;
+const movedFrom = (enemy, pos) => !pos || !enemy?.position
+    || Math.hypot(enemy.position.x - pos.x, enemy.position.y - pos.y, enemy.position.z - pos.z) >= SHELTER_FIGHT.backoffMoved;
+
+/** The back-off on `enemy` (noteShelterBlocked) while it holds, else null. */
+export function shelterBlocked(bot, enemy, now = Date.now()) {
+    const b = bot?.rotnShelterBlocked;
+    if (!b || !enemy || b.id !== enemy.id) return null;
+    if (now - b.at >= b.ms || hurtSince(bot, b.at) || movedFrom(enemy, b.pos)) return null;
+    return b;
 }
 
 /** A mob's health when the bot knows it (mineflayer's entity.health, or 1.12 living metadata 7). */
@@ -1377,7 +1411,8 @@ export async function defendInPlace(bot, isEnemy=(entity) => mc.isHostile(entity
     const start = Date.now();
     let swings = 0, why = 'nothing left in reach';
     const same = { id: null, health: null, hits: 0 };
-    const nearest = () => world.getNearestEntityWhere(bot, (e) => isEnemy(e) && inShelterReach(bot, e), SHELTER_FIGHT.reach + 1);
+    // Soak 19 (A): a mob under the out-of-sight back-off is not taken (shelterBlocked); it ends on a hurt.
+    const nearest = () => world.getNearestEntityWhere(bot, (e) => isEnemy(e) && inShelterReach(bot, e) && !shelterBlocked(bot, e), SHELTER_FIGHT.reach + 1);
     const journal = fightJournal(bot, 'shelter'); // G4 #5: "[survival] fight start/end"
     let outcome = 'gone';
     let last = null; // the swing before: {mob, item, sinceMs, before}, journaled at the next look
@@ -1388,6 +1423,7 @@ export async function defendInPlace(bot, isEnemy=(entity) => mc.isHostile(entity
         last = null;
     };
     let lastSwingAt = null, unsent = 0, blockedSince = null;
+    const swungAt = new Set(); // soak 19 (A): the mobs a swing went out at in this fight
     bot.rotnFightingInPlace = true;
     try {
         for (let enemy = nearest(); enemy; enemy = nearest()) {
@@ -1428,6 +1464,8 @@ export async function defendInPlace(bot, isEnemy=(entity) => mc.isHostile(entity
                 if (Date.now() - blockedSince >= SHELTER_FIGHT.blockedMs) {
                     why = `the ${enemy.name} is in reach but ${BLOCKED_REASONS[r.reason]} for ${secsText(SHELTER_FIGHT.blockedMs)}`;
                     outcome = 'stopped';
+                    // Soak 19 (A): no swing at this mob in this fight: the back-off (a swing that went out ends it).
+                    if (!swungAt.has(enemy.id)) noteShelterBlocked(bot, enemy, r.reason);
                     break;
                 }
                 await new Promise(resolve => setTimeout(resolve, SHELTER_FIGHT.blockedWaitMs));
@@ -1440,9 +1478,11 @@ export async function defendInPlace(bot, isEnemy=(entity) => mc.isHostile(entity
             }
             unsent = 0;
             blockedSince = null;
-            const swungAt = Date.now();
-            last = { mob: enemy, item: item?.name ?? null, sinceMs: lastSwingAt === null ? null : swungAt - lastSwingAt, before };
-            lastSwingAt = swungAt;
+            swungAt.add(enemy.id);
+            if (bot.rotnShelterBlocked?.id === enemy.id) bot.rotnShelterBlocked = null; // soak 19 (A): a swing went out
+            const swungAtMs = Date.now();
+            last = { mob: enemy, item: item?.name ?? null, sinceMs: lastSwingAt === null ? null : swungAtMs - lastSwingAt, before };
+            lastSwingAt = swungAtMs;
             swings++;
             same.hits++;
             if (bot.interrupt_code) { why = 'interrupted'; outcome = 'interrupted'; break; }
