@@ -2379,6 +2379,9 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
             // holds an opening cell it repairs (21:04: the repair went on under the zombie for 9 s, to the
             // death); the next tick decides again (fight first, the #580 order, or the burrow).
             const startHealth = bot.health;
+            // #693 round 3 nit 3: the abort runs during the repair, after this tick: on the tick's clock plus the time since.
+            const tickWall = Date.now();
+            const abortNow = () => now + (Date.now() - tickWall);
             const skipKeys = new Set(skip.map(key3));
             const abort = () => {
                 const hitter = Number.isFinite(bot.health) && Number.isFinite(startHealth) && bot.health < startHealth ? ops.mobInReach?.(bot) : null;
@@ -2392,7 +2395,7 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                 // repair goes on above BLOCKED_REPAIR.minHealth (4); at or below it a hit stops it as before.
                 const inShelterReachOf = ops.inShelterReach ?? inShelterReach;
                 const reachable = hitter ? (ops.meleeNear ?? meleeMobsNear)(bot, FIGHT_FIRST.crowd).filter(m => inShelterReachOf(bot, m)) : [];
-                const allBlocked = reachable.length > 0 && reachable.every(m => (ops.recentlyBlocked ?? recentlyBlocked)(bot, m));
+                const allBlocked = reachable.length > 0 && reachable.every(m => (ops.recentlyBlocked ?? recentlyBlocked)(bot, m, abortNow()));
                 if (hitter && allBlocked && bot.health > BLOCKED_REPAIR.minHealth) return heldAbort();
                 if (hitter) return `hit by ${aMob(hitter.name ?? 'hostile mob')}`;
                 return heldAbort();

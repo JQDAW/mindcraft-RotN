@@ -22,6 +22,7 @@ import { cobbleChoices } from './cobble.js';
 import { log, breakBlockAt, goToGoal, craftRecipe, equipHighestAttack } from './skills.js';
 import { logWeapon } from './survival_log.js';
 import { eatToHeal } from './food.js';
+import { resultCapacity, stackSizeOf } from './craft_room.js';
 import { shelterEnemy, shelterTarget, threatFor, attackCooldownMs, attackSent, attackWatched, BLOCKED_REASONS } from './threats.js';
 import { isTreePart } from './fall_safety.js';
 import { freeUsableSlot } from './inventory_view.js';
@@ -676,7 +677,7 @@ function planProblem(plan, site, radius, handExit, bot = null, tally = null) {
  * 32 dirt piles were held at dusk): cobblestone from rocks (each rock kind makes its own), dirt
  * from dirt piles. The caller counts again afterwards.
  */
-export async function craftMore(bot, what, short, craft, { spare = false, why = null } = {}) {
+export async function craftMore(bot, what, short, craft, { spare = false, why = null, latch = null } = {}) {
     if (short <= 0) return;
     try {
         if (what === 'cobblestone' && cobbleChoices(bot).length > 0) {
@@ -691,8 +692,21 @@ export async function craftMore(bot, what, short, craft, { spare = false, why = 
                 const n = Math.min(left, Math.floor(piles / r.per));
                 if (n <= 0) continue;
                 const gives = formatName(botName(r.gives.name), r.gives.meta ?? 0);
+                // #696 review 2: a kind refused for want of room is not crafted (or said) again in this build while the
+                // inventory stays full (latch: the build's own, buildShelter); a slot freed meanwhile lets it try again.
+                // #696 round 2 review 4: on the capacity for its dirt (not "the inventory is full": a stack of it with room counts).
+                if (latch?.has(gives) && resultCapacity(bot, gives, stackSizeOf(bot, gives)) < 1) continue;
                 log(bot, `${why ?? (spare ? `Keeping ${left} dirt for repairs` : `The shelter needs ${left} more blocks`)}: making ${n} ${gives} from your ${botName(r.name)} (${r.per} each).`);
-                await craft(bot, gives, n);
+                const failSeen = bot.rotnFail;
+                const ok = await craft(bot, gives, n);
+                // Soak 19 (B, 15:28:24-25, 15:28:41-42, 15:42:08-09: 13 dirt thrown): craftRecipe now refuses a craft whose
+                // result would be thrown (no-room); said in the journal. #696 review 3: the next pile kind is still tried (its
+                // dirt, Biomes O' Plenty's, may have a stack with room).
+                if (!ok && bot.rotnFail && bot.rotnFail !== failSeen && bot.rotnFail.code === 'no-room') {
+                    latch?.add(gives);
+                    console.log(`[shelter] inventory full: not crafting ${n} ${gives} from piles (it would be thrown on the ground); building with the blocks held`);
+                    continue;
+                }
                 left -= n;
                 if (left <= 0) break;
             }
@@ -743,6 +757,8 @@ async function pickaxeFor(bot, level) {
 export async function buildShelter(bot, { site = null, radius = 4, keepSoft = false, tolerateBody = false, craft = craftRecipe, skip = [], avoid = null, abort = null, floodCheck = false, roofRetry = false } = {}) {
     // #470 review 2: skip: cells a mob holds, left out of a repair (the bot has no weapon to hit it out).
     const skipKeys = new Set(skip.map(key));
+    // #696 review 2: the pile kinds refused for want of room in this build (craftMore says it once, not per cell).
+    const noRoomKinds = new Set();
     // Soak 8 (night 2): noPlace: the search found no site at all (not a site short of blocks or a
     // pickaxe); the night routine then looks for better ground. refused: what refused the sites, and where the bot is.
     const sturdyTally = new Map(), softTally = new Map();
@@ -795,7 +811,7 @@ export async function buildShelter(bot, { site = null, radius = 4, keepSoft = fa
         const repairWood = !!site && keepSoft && !pick.ok;
         const items = (b) => (pick.ok ? [...shelterItems(b), ...softItems(b)] : repairWood ? [...softItems(b), ...woodItems(b)] : softItems(b));
         const dirtHeld = () => countOf(pick.ok ? items(bot) : softItems(bot));
-        if (!softProblem && dirtHeld() < soft.blocks) await craftMore(bot, 'dirt', soft.blocks - dirtHeld(), craft);
+        if (!softProblem && dirtHeld() < soft.blocks) await craftMore(bot, 'dirt', soft.blocks - dirtHeld(), craft, { latch: noRoomKinds });
         const have = countOf(items(bot));
         if (!softProblem && have >= soft.blocks) {
             plan = soft;
@@ -888,7 +904,7 @@ export async function buildShelter(bot, { site = null, radius = 4, keepSoft = fa
             // placeOnce's flag (the reason may carry " (hit N times)"), and only where dirt is placed.
             else if (mode.outOfBlocks && mode.dirt && !bot.interrupt_code) {
                 const left = wallsAndRoof(feet).filter(q => !mode.accept(bot.blockAt(q))).length;
-                await craftMore(bot, 'dirt', left, craft);
+                await craftMore(bot, 'dirt', left, craft, { latch: noRoomKinds });
                 if (mode.items(bot).length) {
                     reasons.delete(key(pos));
                     if (await fillCell(bot, pos, interior, mode, reasons)) placed++;
@@ -931,7 +947,7 @@ export async function buildShelter(bot, { site = null, radius = 4, keepSoft = fa
     // Round 9 B (fix d): dirt walls can be dug by any zombie; keep dirt ready, so a repair only places.
     if (closed && soft > 0) {
         const held = countOf(softItems(bot));
-        if (held < SHELTER_SPARE.dirt) await craftMore(bot, 'dirt', SHELTER_SPARE.dirt - held, craft, { spare: true });
+        if (held < SHELTER_SPARE.dirt) await craftMore(bot, 'dirt', SHELTER_SPARE.dirt - held, craft, { spare: true, latch: noRoomKinds });
     }
     return { closed, feet, placed, missing, soft, line, ...(stuck.length ? { stuck } : {}) };
 }

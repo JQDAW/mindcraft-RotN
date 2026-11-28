@@ -1121,8 +1121,15 @@ test('soak 19 (A) replay at -82, 65, 92: a zombie in reach but out of sight is b
 
 test('#693 review 1: two refused zombies on two diagonals: a back-off each, then no fight until the first runs out (one slot made them take turns, a fight every rest)', async (t) => {
     const b = { id: 3, name: 'zombie', type: 'mob', height: 1.8, position: new Vec3(-80.5, 65, 93.5) }; // the other diagonal
+    // #693 round 3 nit 2: on the fake clock (it failed once on the real one, under a load of about 10).
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
     const { agent, bot, logs, at } = soak19(t, { others: [b], refused: [1, 3] });
-    await selfDefenseFor(agent, 2500);
+    const mode = __modeForTest('self_defense');
+    for (const end = Date.now() + 2500; Date.now() < end;) {
+        if (!mode.active) await mode.update(agent);
+        t.mock.timers.tick(10);
+        for (let k = 0; k < 4; k++) await flush();
+    }
     const i = logs.map((l, k) => [l, at[k]]);
     const starts = i.filter(([l]) => l.startsWith('[survival] fight start zombie (shelter)'));
     assert.equal(starts.length, 4, logs.join('\n'));

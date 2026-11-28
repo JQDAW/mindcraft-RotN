@@ -3972,7 +3972,7 @@ test('#693 review 3: the repair is not stopped by a hit from a mob the fight cou
     let abort = null;
     const build = s.o.buildShelter;
     s.o.buildShelter = (bot, opts = {}) => { if (opts.site) abort = opts.abort; return build(bot, opts); };
-    noteShelterBlocked(s.agent.bot, zombie, 'sight', Date.now()); // the abort runs on the wall clock (in the repair)
+    noteShelterBlocked(s.agent.bot, zombie, 'sight', 0); // #693 round 3 nit 3: the abort is on the tick's clock too
     await breachAt(s);
     assert.equal(typeof abort, 'function', 'the repair ran');
     const bot = s.agent.bot;
