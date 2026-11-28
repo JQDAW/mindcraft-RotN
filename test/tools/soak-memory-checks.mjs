@@ -92,6 +92,9 @@ const PARSED_ONE = /^parsed command: \{ commandName: '(![A-Za-z]+)', args: \[(.*
 const PARSED_OPEN = /^parsed command: \{$/;
 const EXECUTED = /^Agent executed: (![A-Za-z]+) and got:\s?(.*)$/;
 const COLLECTED = /^Collected (\d+) (\S+?)(?:[ ,.(]|$)/;
+// Soak 19 (#690, misses 2-5): a cobblestone collect's rock route ends with its count as this line, not `Collected N
+// cobblestone`; `(instead of X)` when the collect asked for a stone X (the facts then say `got N X`).
+const ROCK_ROUTE_CRAFTED = /^Crafted (\d+) cobble from your rocks(?: \(instead of (\S+?)\))?, of \d+ asked\.$/;
 const NOW_HAVE = /you now have (\d+) (\S+?)\.?$/;
 const INVENTORY = /^INVENTORY$/;
 const INV_ITEM = /^- (\S+?): (\d+)$/;
@@ -201,6 +204,7 @@ function stateOf(lines, chat) {
         }
         if ((m = NOW_HAVE.exec(l.msg))) { nowHave.push({ t: l.t, n: l.n, count: Number(m[1]), item: m[2] }); itemCount.set(m[2], Number(m[1])); }
         if ((m = COLLECTED.exec(l.msg))) collected.push({ t: l.t, n: l.n, count: Number(m[1]), item: m[2] });
+        else if ((m = ROCK_ROUTE_CRAFTED.exec(l.msg))) collected.push({ t: l.t, n: l.n, count: Number(m[1]), item: m[2] ?? 'cobblestone' });
         if (INVENTORY.test(l.msg)) {
             const items = [];
             for (let j = i + 1; j < lines.length && lines[j].t - l.t <= 2000; j++) { const it = INV_ITEM.exec(lines[j].msg); if (it) items.push({ item: it[1], count: Number(it[2]) }); else if (!/^- /.test(lines[j].msg)) break; }
@@ -341,7 +345,7 @@ export function memoryFactsCheck(lines, chat = []) {
             // source within ±windowS (a step that began or ended 20 s later is not the state then).
             const all = [
                 ...st.goals.map(g => ({ t: g.t, id: g.done ? 'done' : g.id })),
-                ...st.agendaReplies.map(a => ({ t: a.t, id: a.step ?? 'done' })),
+                ...st.agendaReplies.map(a => ({ t: a.t, id: a.step ?? 'done', reply: true })),
                 ...st.stepStarted.map(s => ({ t: s.t, id: s.id })),
                 ...st.agendaDone.map(d => ({ t: d.t, id: 'done' })),
             ].sort((a, b) => a.t - b.t);
@@ -376,7 +380,17 @@ export function memoryFactsCheck(lines, chat = []) {
                 judge('agenda', priorIsStep && doneAt.every(d => sec(d.t) === sec(t)) ? null : false, l, { said: step, state: `${step} done` });
             } else {
                 const ok = src.length && step ? src.includes(step) : null;
-                judge('agenda', ok === false && changedNow && priorIsStep ? null : ok, l, { said: step, state: [...new Set(src)].join(',') });
+                // Soak 19 (#690, miss 1, 14:01:28): the latest source is the model's `!agenda` reply, which named another
+                // step (the shelter-blocks step its job left unmet) than the driver's own last `agenda step X started`,
+                // and X is the facts' step, not done since: the two game sources disagree, so the field is unverifiable.
+                const started = before(st.stepStarted, t);
+                // #694 review 1: not after the agenda finished (a `done` reply, an `agenda done` or standing-goal mark, or a
+                // done line for the step or the whole agenda since the step started): a stale step then stays a miss.
+                const replyDisagrees = !!last?.reply && last.id !== 'done' && last.id !== step && started?.id === step
+                    && t - started.t <= MEMORY_CHECKS.bracketMin * 60_000
+                    && !st.agendaDone.some(d => d.t > started.t && d.t <= t)
+                    && !st.stepDone.some(d => (d.all || d.id === step) && d.t > started.t && d.t <= t);
+                judge('agenda', ok === false && ((changedNow && priorIsStep) || replyDisagrees) ? null : ok, l, { said: step, state: [...new Set(src)].join(',') });
             }
         }
         // Deaths: the count so far (a death within the window may not be in yet), and the last one's cell. A death with

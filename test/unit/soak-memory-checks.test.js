@@ -559,3 +559,73 @@ test('S18a (#680): "Your decisions: …" after the failures ends the failure lin
     const r = memoryFactsCheck(J(lines), []);
     assert.deepEqual(r.byField.failure, { match: 1, miss: 0, unverifiable: 0, trivial: 0 });
 });
+
+// Soak 19 (2026-11-28, #690): the two I13 checker artefacts. The lines are soak 19's (driver.log line numbers in the
+// comments), with fewer fields.
+const D19 = '2026-11-28';
+const L19 = (time, msg) => L(time, msg, D19);
+const F19 = (time, ...parts) => L19(time, `[memory] facts 999 chars: Facts from the game (computed now, not remembered): / ${parts.join(' / ')}`);
+const REL19 = L19('13:53:15', '[release] rotn-v0.1.25-4c775d3da274');
+
+test('soak 19 (#690 miss 1): an !agenda reply naming another step than the driver\'s last "started" one, the facts\' step, is unverifiable; a stale step still a miss', () => {
+    const done = 'rocks, sticks, crude_axe, logs, first_plank, crafting_tools, crafting_table, planks_sticks, stone_pickaxe, stone_axe';
+    const lines = [
+        REL19,
+        L19('14:01:17', `Agent executed: !agenda and got: agenda: active, step shelter_blocks (keep 14 blocks for the night's shelter and its repairs); done: ${done}`), // 640
+        F19('14:01:28', `Agenda: active, step cobblestone (make cobblestone from rocks); done: ${done}`), // 667: the driver's step
+        F19('14:01:28', 'Agenda: active, step planks_sticks (make planks and sticks at the table); done: rocks, sticks'), // control: neither source's step
+    ];
+    const chat = chatOf(lines, [
+        SV('14:01:06', 'agenda step shelter_blocks: the scripted job ended: +6 shelter blocks (6 of 14; the collect\'s time limit)'), // server.log:415
+        SV('14:01:07', 'agenda step stone_axe started: craft a stone axe'), SV('14:01:14', 'agenda step stone_axe done'),
+        SV('14:01:14', 'agenda step cobblestone started: make cobblestone from rocks'), // :420
+        SV('14:01:29', 'agenda step cobblestone done'), SV('14:01:29', 'agenda done'), // :424, :425
+    ]);
+    const r = memoryFactsCheck(J(lines), chat);
+    assert.deepEqual(r.byField.agenda, { match: 0, miss: 1, unverifiable: 1, trivial: 0 });
+    assert.deepEqual(r.missesFirst.map(m => [m.t, m.said]), [['14:01:28', 'planks_sticks']]);
+});
+
+test('#694 review 1: after the agenda finished (a `done` reply, the standing goal started, an `agenda done`), a stale facts step stays a miss', () => {
+    const lines = [
+        REL19,
+        L19('14:01:25', 'Agent executed: !agenda and got: agenda: done (all steps); the standing goal runs'), // the reviewer's repro
+        F19('14:01:40', 'Agenda: active, step cobblestone (make cobblestone from rocks); done: rocks, sticks'),
+        L19('14:05:10', 'Agent executed: !agenda and got: agenda: active, step shelter_blocks (keep 14 blocks for the night\'s shelter and its repairs); done: rocks'),
+        F19('14:05:20', 'Agenda: active, step cobblestone (make cobblestone from rocks); done: rocks, sticks'), // a reply names another step, but the agenda finished since cobblestone started
+    ];
+    const chat = chatOf(lines, [
+        SV('14:01:14', 'agenda step cobblestone started: make cobblestone from rocks'),
+        SV('14:01:20', 'agenda standing goal started (day 0)'),
+        SV('14:05:00', 'agenda step cobblestone done'), SV('14:05:00', 'agenda done'),
+    ]);
+    const r = memoryFactsCheck(J(lines), chat);
+    assert.deepEqual(r.byField.agenda, { match: 0, miss: 2, unverifiable: 0, trivial: 0 });
+    assert.deepEqual(r.missesFirst.map(m => m.t), ['14:01:40', '14:05:20']);
+});
+
+test('soak 19 (#690 misses 2-5): the rock route\'s "Crafted N cobble from your rocks[ (instead of X)], of M asked." is a collect\'s source', () => {
+    const col = (time, n, item) => F19(time, `Collects: got ${n} ${item} near -150, 62, 22 (12 NW), just now`);
+    const lines = [
+        REL19,
+        L19('14:02:59', 'Crafted 3 cobble from your rocks (instead of undergroundbiomes:metamorphic_stone), of 4 asked.'), // 797
+        col('14:03:05', 3, 'undergroundbiomes:metamorphic_stone'),
+        L19('14:34:25', 'Collected 18 pyrotech:rock (7 pyrotech_compat:rock_sedimentary:0, 9 pyrotech_compat:rock_metamorphic:6, 2 pyrotech_compat:rock_igneous:7).'), // 1526
+        L19('14:34:25', 'Crafted 3 cobble from your rocks, of 10 asked.'), // 1527
+        col('14:34:40', 3, 'cobblestone'), // 1550
+        col('14:34:41', 18, 'pyrotech:rock'),
+        col('14:34:42', 4, 'cobblestone'), // control: another count, no source
+        L19('14:35:13', 'Crafted 2 of 3 cobble from the rocks you carry: the craft stopped (see above), so no more rocks are collected for it.'), // 1687: not this line
+        col('14:35:14', 2, 'cobblestone'), // control: a stopped craft is not a collect's end line
+    ];
+    const r = memoryFactsCheck(J(lines), []);
+    assert.deepEqual(r.byField.collect, { match: 3, miss: 2, unverifiable: 0, trivial: 0 });
+    assert.deepEqual(r.missesFirst.map(m => [m.t, m.said]), [['14:34:42', '4 cobblestone'], ['14:35:14', '2 cobblestone']]);
+});
+
+test('soak 19 (the committed journal): I13 0 misses (the !agenda reply, the rock route\'s end line)', () => {
+    const E19 = path.join(ROOT, 'test/evidence/g4/g4soak-19-20261128');
+    const r = soakInvariants(fs.readFileSync(path.join(E19, 'driver.log'), 'utf8'), { serverText: fs.readFileSync(path.join(E19, 'server.log'), 'utf8') });
+    assert.equal(r.I13.misses, 0);
+    assert.deepEqual([r.I13.byField.agenda.unverifiable, r.I13.byField.collect.miss, r.I13.byField.collect.match], [4, 0, 135]);
+});
