@@ -138,7 +138,9 @@ const holdSaidAt = new Map();
  */
 export function fightInPlace(mode, agent, plan) {
     const bot = agent.bot;
-    const target = world.getNearestEntityWhere(bot, (e) => threats.shelterTarget(e) && skills.inShelterReach(bot, e), skills.SHELTER_FIGHT.reach + 1);
+    // Soak 19 (A): not a mob under the out-of-sight back-off (skills.shelterBlocked): 15:48:41-15:53:34 the same zombie
+    // behind the corner was taken again after every rest, about 62 fights with no swing.
+    const target = world.getNearestEntityWhere(bot, (e) => threats.shelterTarget(e) && skills.inShelterReach(bot, e) && !skills.shelterBlocked(bot, e), skills.SHELTER_FIGHT.reach + 1);
     const text = `[survival] ${bot.rotnClimbing ? 'climbing out of a hole' : 'trapped'}: no ${plan.action === 'flee' ? 'flee walk' : 'chase'} from the ${mobName(plan.from)} (${plan.why}); ${target ? `fighting the ${mobName(target)} in reach, in place` : 'nothing in reach yet'}`;
     if (Date.now() - (holdSaidAt.get(text) ?? -Infinity) >= HOLD_SAY_MS) {
         holdSaidAt.set(text, Date.now());
@@ -170,7 +172,9 @@ function fightInShelter(mode, agent, { override = false } = {}) {
     // #470 review 2: cornered (no way to back away), the night routine lets it hit back
     // (agent._night.handFight): hitting back beats standing still.
     if (Date.now() - (bot.rotnFightEndedAt ?? -Infinity) < skills.SHELTER_FIGHT.restMs) return false;
-    const target = world.getNearestEntityWhere(bot, (e) => threats.shelterTarget(e) && skills.inShelterReach(bot, e), skills.SHELTER_FIGHT.reach + 1);
+    // Soak 19 (A): not a mob under the out-of-sight back-off (skills.shelterBlocked): 15:48:41-15:53:34 the same zombie
+    // behind the corner was taken again after every rest, about 62 fights with no swing.
+    const target = world.getNearestEntityWhere(bot, (e) => threats.shelterTarget(e) && skills.inShelterReach(bot, e) && !skills.shelterBlocked(bot, e), skills.SHELTER_FIGHT.reach + 1);
     const refused = threats.fightRefusal(bot, target);
     if (refused && !agent._night?.handFight) {
         const kind = refused === 'no weapon' ? refused : 'health';

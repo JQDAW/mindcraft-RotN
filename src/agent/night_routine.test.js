@@ -12,6 +12,7 @@ import { nightTick, nightState, resetNight, isFullDay, resumeNightGoal, digOut, 
 import settings from './settings.js';
 import { autonomyTick } from './priority.js';
 import { maxHitOf } from './library/threats.js';
+import { noteShelterBlocked } from './library/skills.js';
 import { shelterQuiet, SHELTER_QUIET_MODES, __modeForTest } from './modes.js';
 import { NIGHT_START, TICKS_PER_MIN } from './library/night.js';
 import { PIT, DIG_STALL } from './library/pit.js';
@@ -3895,6 +3896,105 @@ test('soak 12 (D4): the only melee mob holds an opening but is out of the shelte
     assert.equal(s.agent.chat.filter(l => /out of the shelter fight's reach/.test(l)).length, 1, s.agent.chat.join('\n'));
     assert.ok(s.agent.chat.includes('[night] a zombie at 3, 64, 0 is the only melee mob near, but out of the shelter fight\'s reach (3.2 blocks, it reaches 3): not fighting it first'), s.agent.chat.join('\n'));
     assert.ok(s.o.repairs.length >= 1, 'the repair of the cells it does not hold');
+});
+
+// Soak 19 (A, rotn-v0.1.25, 15:48:37-15:53:34, the lead's answer 2): the hole shelter at -82, 65, 92 open, one zombie at
+// -83, 65, 91 (diagonal, behind the corner: in the fight's reach, out of sight). "fighting it from the shelter first,
+// then the repair" held the repair off for 5 min while every fight from inside ended "in reach but out of sight".
+// Here SITE is the bot's cell and the zombie the diagonal one; the opening is the east wall (heldSetup).
+test('soak 19 (A) replay: the only melee mob in reach but under the out-of-sight back-off: not the fight first; the #580 order repairs; said once, naming the open cells', async (t) => {
+    quiet(t);
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(-0.5, 64, -0.5) };
+    const setup = (blocked) => {
+        const s = heldSetup({ weapon: true, plan: false, held: 'none' });
+        s.o.meleeNear = () => [zombie];
+        s.o.mobInReach = () => zombie;
+        s.o.repairBlocks = () => 4;
+        if (blocked) noteShelterBlocked(s.agent.bot, zombie, blocked, 0); // on nightTick's clock (#693 review 7)
+        return s;
+    };
+    const s = setup('sight');
+    await breachAt(s);
+    nightTick(s.agent, { now: 2 * CHECK_MS, ops: s.o });
+    await settle(s.agent);
+    assert.ok(!s.agent.chat.some(l => /fighting it from the shelter first/.test(l)), s.agent.chat.join('\n'));
+    assert.ok(s.o.repairs.length >= 1, 'repaired: ' + s.agent.chat.join('\n'));
+    assert.equal(s.agent.chat.filter(l => l === '[night] a zombie at -1, 64, -1 is in reach but the fight from inside could not hit it (out of sight): not fighting it first; the shelter is open at 1, 64, 0; 1, 65, 0').length, 1, s.agent.chat.join('\n'));
+    // Not backed off (the fight may hit it): the fight first, as soak 11 (A2), and its open cells named once.
+    const f = setup(false);
+    await breachAt(f);
+    assert.deepEqual(f.o.repairs, []);
+    assert.ok(f.agent.chat.some(l => /fighting it from the shelter first, then the repair$/.test(l)), f.agent.chat.join('\n'));
+    assert.equal(f.agent.chat.filter(l => l === '[night] the shelter is open at 1, 64, 0; 1, 65, 0 (the fight first; the repair after)').length, 1, f.agent.chat.join('\n'));
+});
+
+test('#693 review 3-7: a mob backed off from within 2 min is not fought first even after a hurt ended the back-off; the line names the record\'s reason, once per back-off, only where the fight first applies; after 2 min the fight first again', async (t) => {
+    quiet(t);
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(-0.5, 64, -0.5) };
+    const setup = ({ weapon = true, reason = 'sight' } = {}) => {
+        const s = heldSetup({ weapon, plan: false, held: 'none' });
+        s.o.meleeNear = () => [zombie];
+        s.o.mobInReach = () => zombie;
+        s.o.repairBlocks = () => 4;
+        noteShelterBlocked(s.agent.bot, zombie, reason, 0);
+        return s;
+    };
+    // A hurt after the back-off began (it ended that back-off): still the repair first.
+    const hurt = setup({ reason: 'reach' });
+    hurt.agent.bot.lastDamageTime = 10;
+    await breachAt(hurt);
+    assert.ok(!hurt.agent.chat.some(l => /fighting it from the shelter first/.test(l)), hurt.agent.chat.join('\n'));
+    assert.ok(hurt.o.repairs.length >= 1);
+    assert.equal(hurt.agent.chat.filter(l => /could not hit it \(beyond the attack reach\): not fighting it first/.test(l)).length, 1, hurt.agent.chat.join('\n'));
+    // Said once per back-off: more ticks, the same record: not again.
+    hurt.o.open = hurt.opening;
+    for (let k = 2; k < 6; k++) { nightTick(hurt.agent, { now: k * CHECK_MS, ops: hurt.o }); await settle(hurt.agent); }
+    assert.equal(hurt.agent.chat.filter(l => /could not hit it/.test(l)).length, 1, hurt.agent.chat.join('\n'));
+    // Unarmed: the fight first would not apply: no such line (the unarmed rules as before).
+    const unarmed = setup({ weapon: false });
+    await breachAt(unarmed);
+    assert.ok(!unarmed.agent.chat.some(l => /could not hit it/.test(l)), unarmed.agent.chat.join('\n'));
+    // Past 2 min (recentMs) from the back-off: the fight first again.
+    const later = setup();
+    await breachAt(later, 120_001);
+    assert.ok(later.agent.chat.some(l => /fighting it from the shelter first, then the repair$/.test(l)), later.agent.chat.join('\n'));
+});
+
+test('#693 review 3: the repair is not stopped by a hit from a mob the fight could not hit (a repair started and stopped at every hit was the loop again); at a health its next hit may take it is; any other mob\'s hit stops it as before', async (t) => {
+    quiet(t);
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(-0.5, 64, -0.5) };
+    const other = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
+    const s = heldSetup({ weapon: true, plan: false, held: 'none' });
+    let inReach = zombie, near = [zombie];
+    s.o.meleeNear = () => near;
+    s.o.mobInReach = () => inReach;
+    s.o.repairBlocks = () => 4;
+    let abort = null;
+    const build = s.o.buildShelter;
+    s.o.buildShelter = (bot, opts = {}) => { if (opts.site) abort = opts.abort; return build(bot, opts); };
+    noteShelterBlocked(s.agent.bot, zombie, 'sight', Date.now()); // the abort runs on the wall clock (in the repair)
+    await breachAt(s);
+    assert.equal(typeof abort, 'function', 'the repair ran');
+    const bot = s.agent.bot;
+    bot.health = 17; // hit for 3 since the repair began (20)
+    assert.equal(abort(), null, 'the blocked zombie\'s hit: the repair goes on');
+    // #693 round 2 review 3 (changed on purpose, the lead's answer): at or below the 10.5 a zombie may hit for, the repair
+    // goes on too while health is above BLOCKED_REPAIR.minHealth (4) (the stop there made a repair restart loop); at 4 it stops.
+    bot.health = 10;
+    assert.equal(abort(), null);
+    bot.health = 4;
+    assert.equal(abort(), 'hit by a zombie');
+    bot.health = 17;
+    inReach = other; near = [other]; // a mob the fight was not refused at
+    assert.equal(abort(), 'hit by a zombie');
+    // #693 round 2 review 1: the blocked zombie nearest (what mobInReach names) and another in sight in reach, hitting: the
+    // soak 11 A1 stop holds (the exemption needs every melee mob in shelter reach to be recently blocked).
+    const b = { id: 9, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) }; // 2 blocks, in reach (3)
+    inReach = zombie; near = [zombie, b];
+    assert.equal(abort(), 'hit by a zombie');
+    // Out of shelter reach, the other one does not count: the repair goes on.
+    b.position = new Vec3(4.5, 64, 0.5);
+    assert.equal(abort(), null);
 });
 
 test('#592 review nit 6: armed, a zombie in the roof cell over the bot, the shelter open beside: the fight first (cornered), not a re-seal try', async (t) => {
