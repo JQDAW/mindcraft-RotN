@@ -22,7 +22,7 @@ import { cobbleChoices } from './cobble.js';
 import { log, breakBlockAt, goToGoal, craftRecipe, equipHighestAttack } from './skills.js';
 import { logWeapon } from './survival_log.js';
 import { eatToHeal } from './food.js';
-import { inventoryFull } from './craft_room.js';
+import { resultCapacity, stackSizeOf } from './craft_room.js';
 import { shelterEnemy, shelterTarget, threatFor, attackCooldownMs, attackSent, attackWatched, BLOCKED_REASONS } from './threats.js';
 import { isTreePart } from './fall_safety.js';
 import { freeUsableSlot } from './inventory_view.js';
@@ -694,7 +694,8 @@ export async function craftMore(bot, what, short, craft, { spare = false, why = 
                 const gives = formatName(botName(r.gives.name), r.gives.meta ?? 0);
                 // #696 review 2: a kind refused for want of room is not crafted (or said) again in this build while the
                 // inventory stays full (latch: the build's own, buildShelter); a slot freed meanwhile lets it try again.
-                if (latch?.has(gives) && inventoryFull(bot)) continue;
+                // #696 round 2 review 4: on the capacity for its dirt (not "the inventory is full": a stack of it with room counts).
+                if (latch?.has(gives) && resultCapacity(bot, gives, stackSizeOf(bot, gives)) < 1) continue;
                 log(bot, `${why ?? (spare ? `Keeping ${left} dirt for repairs` : `The shelter needs ${left} more blocks`)}: making ${n} ${gives} from your ${botName(r.name)} (${r.per} each).`);
                 const failSeen = bot.rotnFail;
                 const ok = await craft(bot, gives, n);

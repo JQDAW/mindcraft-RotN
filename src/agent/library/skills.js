@@ -272,13 +272,14 @@ async function craftCobbleFromRocks(bot, num, ops) {
     }
     let made = 0;
     let noRoom = 0; // soak 18 S18c: kinds left out because their cobble would have nowhere to go
+    const roomState = {}; // #696 round 2 review 5: one merge in this call (the loop's and craftByFill's)
     let noRoomCrafts = 0; // #688 review 3: the cobbles not made for want of a slot, for the partial line
     const craftOf = async (c, n) => {
         log(bot, `Cobblestone from your rocks: ${n} ${c.gives} (${ROCKS_PER_COBBLE} ${c.rock} each).`);
         // By the rock's own recipe (#233 review 1): bot.recipesFor could pick another recipe for the
         // same output (undergroundbiomes:regular_cobblestone turns 4 modded cobbles into vanilla).
         const before = countItem(bot, c.gives);
-        const needs = { recipeId: c.recipeId, requiresTable: c.requiresTable, ready: true, inputs: [], how: `from your ${c.rock} rocks` };
+        const needs = { recipeId: c.recipeId, requiresTable: c.requiresTable, ready: true, inputs: [], how: `from your ${c.rock} rocks`, room: roomState };
         await craftByFill(bot, c.gives, n, needs, null, false, ops);
         return Math.max(0, countItem(bot, c.gives) - before);
     };
@@ -301,7 +302,11 @@ async function craftCobbleFromRocks(bot, num, ops) {
         if (n <= 0) continue;
         // Soak 19 (B): no room for this cobble: a merge of two part stacks first (craft_room.freeSlotByMerge); #696 review
         // 5: only for a kind that has rocks for a craft. The stacks again after it.
-        if (!resultHasRoom(bot, c.gives) && await freeSlotByMerge(bot)) { stacks = stacksOf(c); held = rocksOf(c); }
+        // #696 round 2 review 5: at most one merge in this call (roomState, also craftByFill's).
+        if (!resultHasRoom(bot, c.gives) && !roomState.merged) {
+            roomState.merged = true;
+            if (await freeSlotByMerge(bot)) { stacks = stacksOf(c); held = rocksOf(c); }
+        }
         // Soak 18 S18c (dl:2147): with the inventory full and no stack of this cobble with room, a craft frees the slot its
         // cobble goes into only if it empties one of this kind's stacks. #688 review 1: craftByFill crafts one at a time,
         // so one craft (n = 1), and only when the 4 rocks it takes must empty a stack: the rocks left are fewer than the
@@ -460,7 +465,11 @@ export async function craftRecipe(bot, itemName, num=1, ops=CRAFT_TABLE_OPS) {
     const count = Math.min(craftLimit.num, num);
     const per = Math.max(1, recipe.result?.count ?? 1);
     const resultMax = bot.registry?.items?.[recipe.result?.id]?.stackSize ?? 64;
-    const fits = () => Math.floor(resultCapacity(bot, itemName, resultMax) / per);
+    // #696 round 2 review 1: the room for the recipe's own result (its id and metadata), not for the asked name: room in
+    // oak planks is none for spruce planks. Review 5: at most one merge per call (roomState).
+    const resultRef = recipe.result?.id != null ? { id: recipe.result.id, metadata: recipe.result.metadata ?? 0 } : null;
+    const roomState = {};
+    const fits = () => Math.floor(resultCapacity(bot, itemName, resultMax, resultRef) / per);
     // Soak 18 S18c: a result the full inventory had no room for is thrown on the ground (#682 craftResultDropped).
     const beforeCount = countItem(bot, itemName);
     const watch = watchCraftDrops(bot);
@@ -469,7 +478,7 @@ export async function craftRecipe(bot, itemName, num=1, ops=CRAFT_TABLE_OPS) {
         while (made < count) {
             let n = Math.min(count - made, fits());
             if (n < 1) {
-                const room = await makeCraftRoom(bot, itemName, requiredIngredients, { per, max: resultMax });
+                const room = await makeCraftRoom(bot, itemName, requiredIngredients, { per, max: resultMax, result: resultRef, state: roomState });
                 if (room === 'none') break;
                 n = room === 'one' ? 1 : Math.min(count - made, fits()); // 'one': it lands in the slot the craft empties
                 if (n < 1) break;
@@ -479,6 +488,7 @@ export async function craftRecipe(bot, itemName, num=1, ops=CRAFT_TABLE_OPS) {
             made += n;
         }
     } finally { watch.stop(); }
+    if (!crafted && count < 1) { log(bot, `Not enough ${craftLimit.limitingResource} to craft ${num}, crafted 0. You now have ${countItem(bot, itemName)} ${itemName}.`); return false; }
     if (!crafted) return fail(bot, 'no-room', `Could not craft ${itemName}: ${noRoomText(itemName)}.`, null, 'craftRecipe');
     // Soak 9: timed out or stopped; what happened is said (craftPausingAutoEat). The finally picks a placed table up.
     if (crafted.ended !== 'crafted') return (crafted.made ?? 0) + made > 0;
@@ -488,7 +498,10 @@ export async function craftRecipe(bot, itemName, num=1, ops=CRAFT_TABLE_OPS) {
     }
     const noRoomLeft = count - made;
     const more = per === 1 ? `${noRoomLeft} more` : `${noRoomLeft} more craft${noRoomLeft === 1 ? '' : 's'} (${per} each)`;
-    if (noRoomLeft > 0) log(bot, `Crafted ${made} of ${per === 1 ? num : `${num} crafts of`} ${itemName}; ${more} ${noRoomLeft === 1 ? 'needs' : 'need'} a free slot first (your inventory is full): free a slot (!discard something you do not need), then craft again. You now have ${countItem(bot, itemName)} ${itemName}.`);
+    // #696 round 2 review 2: and the ingredients' shortfall, when there is one too.
+    const short = num - count;
+    const shortText = short > 0 ? ` Not enough ${craftLimit.limitingResource} for ${short} more.` : '';
+    if (noRoomLeft > 0) log(bot, `Crafted ${made} of ${per === 1 ? num : `${num} crafts of`} ${itemName}; ${more} ${noRoomLeft === 1 ? 'needs' : 'need'} a free slot first (your inventory is full): free a slot (!discard something you do not need), then craft again.${shortText} You now have ${countItem(bot, itemName)} ${itemName}.`);
     else if(craftLimit.num<num) log(bot, `Not enough ${craftLimit.limitingResource} to craft ${num}, crafted ${craftLimit.num}. You now have ${countItem(bot, itemName)} ${itemName}.`);
     else log(bot, `Successfully crafted ${itemName}, you now have ${countItem(bot, itemName)} ${itemName}.`);
     } finally {
@@ -777,6 +790,7 @@ async function tableInReach(bot, table, itemName, ops, mayPlace) {
  * @returns {Promise<boolean>} true if at least one was crafted.
  */
 export async function craftByFill(bot, itemName, num, needs, table = null, placed = false, ops = CRAFT_TABLE_OPS, run = currentRun(bot)) {
+    const roomState = needs?.room ?? {}; // #696 round 2 review 5: one merge per craft call (the cobble path passes its own)
     if (!needs.recipeId) {
         if (placed) await ops.pickUp(bot);
         log(bot, `Could not craft ${itemName}: rotn-data names no recipe for these items. ${describeNeeds(itemName, needs)}`.trimEnd());
@@ -823,7 +837,9 @@ export async function craftByFill(bot, itemName, num, needs, table = null, place
             // #696 review 1: room for this craft's whole result (a fill recipe may give 4), by capacity.
             const per = Math.max(1, recipe.result?.count ?? 1);
             const max = bot.registry?.items?.[recipe.result?.id]?.stackSize ?? 64;
-            if (resultCapacity(bot, itemName, max) < per && await makeCraftRoom(bot, itemName, recipeIngredients(recipe), { per, max }) === 'none') {
+            // #696 round 2 review 1, 5: the recipe's own result; one merge per call (needs.room: the caller's, else this call's).
+            const result = recipe.result?.id != null ? { id: recipe.result.id, metadata: recipe.result.metadata ?? 0 } : null;
+            if (resultCapacity(bot, itemName, max, result) < per && await makeCraftRoom(bot, itemName, recipeIngredients(recipe), { per, max, result, state: roomState }) === 'none') {
                 why = noRoomText(itemName);
                 whyCode = 'no-room';
                 break;

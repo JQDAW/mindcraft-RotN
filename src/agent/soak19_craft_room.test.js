@@ -37,9 +37,9 @@ function fullInventory(first) {
 function withRecipes(w, specs) {
     const reg = w.bot.registry;
     const byId = new Map();
-    for (const { result, input, per, resultMeta = 0, gives = 1 } of specs) {
+    for (const { result, input, per, resultMeta = 0, inputMeta = 0, gives = 1 } of specs) {
         const out = reg.ensureItem(result), inp = reg.ensureItem(input);
-        byId.set(out.id, { result: { id: out.id, metadata: resultMeta, count: gives }, inShape: null, ingredients: [{ id: inp.id, metadata: 0, count: -per }], delta: [{ id: inp.id, metadata: 0, count: -per }, { id: out.id, metadata: resultMeta, count: gives }], requiresTable: false, spec: { result, out, inp, per, resultMeta, gives } });
+        byId.set(out.id, { result: { id: out.id, metadata: resultMeta, count: gives }, inShape: null, ingredients: [{ id: inp.id, metadata: inputMeta, count: -per }], delta: [{ id: inp.id, metadata: inputMeta, count: -per }, { id: out.id, metadata: resultMeta, count: gives }], requiresTable: false, spec: { result, out, inp, per, resultMeta, gives } });
     }
     w.bot.recipesFor = (id) => (byId.has(id) ? [byId.get(id)] : []);
     w.bot.armorManager ??= { equipAll() {} }; // craftRecipe's last step (upstream)
@@ -330,10 +330,11 @@ test('#696 review 2, 3: craftMore says the no-room once per build (latched while
     assert.equal(lines.filter(l => l.startsWith('[shelter] inventory full: not crafting')).length, 1, 'said once per build');
     assert.doesNotMatch(w.bot.output.slice(n0), /biomesoplenty/);
     assert.equal(tried.filter(g => /biomesoplenty/.test(g)).length, 1, 'not tried again while full');
-    // A slot freed meanwhile: it is tried again.
-    w.bot.inventory.slots[44] = null;
+    // #696 round 2 review 4: the latch is on the capacity for its dirt: a stack of it with room (no free slot) lets it try again.
+    const bop = w.bot.registry.ensureItem('biomesoplenty:dirt');
+    w.bot.inventory.slots[44] = { name: bop.name, type: bop.id, count: 3, metadata: 0, stackSize: bop.stackSize, slot: 44 };
     await craftMore(w.bot, 'dirt', 2, craft, { latch });
-    assert.equal(tried.filter(g => /biomesoplenty/.test(g)).length, 2, 'tried again once a slot is free');
+    assert.equal(tried.filter(g => /biomesoplenty/.test(g)).length, 2, 'tried again once its dirt has room');
 });
 
 test('#696 review 4: a cobble shortfall that is no want of rocks (the craft failed) is not said as one', async (t) => {
@@ -369,4 +370,81 @@ test('#696 review 6: a merge accepted but leaving no free slot is said and the c
     w2.bot.moveSlotItem = async (from, to) => { console.log('[inventory] moveSlotItem: Server rejected transaction; resyncing and trying once more'); await move(from, to); };
     await craftMore(w2.bot, 'dirt', 2, skills.craftRecipe);
     assert.deepEqual([b.calls, b.dropped, count(w2, 'dirt')], [[2], [], 2]);
+});
+
+// ---- #696 review round 2 ----
+test('#696 round 2 review 1: the room is the recipe\'s own result: room in oak planks is none for spruce planks (full inventory, oak 8 short): refused, none thrown (was 8 spruce planks thrown)', async (t) => {
+    quiet(t);
+    const w = fakeWorld({ slots: fullInventory([['planks', 120, 0], ['log', 4, 1]]) });
+    useRegistry(t, w.bot);
+    const { calls, dropped } = withRecipe(w, { result: 'planks', resultMeta: 1, input: 'log', inputMeta: 1, per: 1, gives: 4 });
+    const r = await skills.craftRecipeResult(w.bot, 'planks', 2);
+    assert.deepEqual([r.ok, r.code, calls, dropped], [false, 'no-room', [], []], w.bot.output);
+    // With room for spruce planks (a stack of them 4 short): one craft.
+    const w2 = fakeWorld({ slots: fullInventory([['planks', 120, 0], ['planks', 124, 1], ['log', 4, 1]]) });
+    __setRegistryForTest(w2.bot.registry);
+    const b = withRecipe(w2, { result: 'planks', resultMeta: 1, input: 'log', inputMeta: 1, per: 1, gives: 4 });
+    assert.equal(await skills.craftRecipe(w2.bot, 'planks', 2), true, w2.bot.output);
+    assert.deepEqual([b.calls, b.dropped], [[1], []]);
+});
+
+test('#696 round 2 review 2: the partial line says the ingredients\' shortfall too', async (t) => {
+    quiet(t);
+    // 16 piles: 4 crafts' worth of 5 asked; room for 2; after them 8 piles in one stack empty none.
+    const w = fakeWorld({ slots: fullInventory([[PILE, 16], ['dirt', 126]]) });
+    useRegistry(t, w.bot);
+    const { calls } = withRecipe(w, { result: 'dirt', input: PILE, per: 4 });
+    assert.equal(await skills.craftRecipe(w.bot, 'dirt', 5), true, w.bot.output);
+    assert.deepEqual(calls, [2]);
+    assert.match(w.bot.output, /Crafted 2 of 5 dirt; 2 more need a free slot first \(your inventory is full\): free a slot \(!discard something you do not need\), then craft again\. Not enough betterwithmods:dirt_pile(:0)? for 1 more\./, w.bot.output);
+});
+
+test('#696 round 2 review 3: craftByFill with a recipe that gives 4 (rotn-data\'s crafttweaker:stick): room for 2 sticks is no room; room for 4 is', async (t) => {
+    quiet(t);
+    const { craftNeeds } = await import('./library/craft_needs.js');
+    for (const [have, want] of [[254, []], [252, [4]]]) {
+        const w = fakeWorld({ slots: fullInventory([['stick', have], ['planks', 8]]) });
+        useRegistry(t, w.bot);
+        const needs = craftNeeds(w.bot, 'stick');
+        assert.deepEqual([needs.recipeId, needs.gives.count], ['crafttweaker:stick', 4]);
+        const made = [];
+        w.bot.craft = (r) => { made.push(r.result.count); w.bot.inventory.slots[9].count += r.result.count; w.bot.inventory.slots[10].count -= 2; return Promise.resolve(); };
+        const ok = await skills.craftByFill(w.bot, 'stick', 1, needs);
+        assert.deepEqual(made, want, `${have} sticks: ${w.bot.output}`);
+        assert.equal(ok, want.length > 0);
+        if (!want.length) assert.equal(w.bot.rotnFail.code, 'no-room');
+    }
+});
+
+test('#696 round 2 review 5 (the lead\'s rule: one pair): at most one merge per craft call; the next craft with no room is not made', async (t) => {
+    const lines = quiet(t);
+    const w = fakeWorld({ slots: fullInventory([['string', 60], ['pyrotech_compat:rock_igneous', 20], ['pyrotech_compat:rock_igneous', 10], ['sand', 5], ['sand', 6]]) });
+    useRegistry(t, w.bot);
+    const { calls, dropped } = withRecipe(w, { result: 'bow', input: 'string', per: 3 }); // a bow does not stack
+    assert.equal(await skills.craftRecipe(w.bot, 'bow', 2), true, w.bot.output);
+    assert.deepEqual([calls, dropped, count(w, 'bow')], [[1], [], 1]);
+    assert.equal(lines.filter(l => l.startsWith('[inventory] full: merged')).length, 1, lines.join('\n'));
+    assert.match(w.bot.output, /Crafted 1 of 2 bow; 1 more needs a free slot first/);
+});
+
+test('#696 round 2 review 6: a merge the server rejects once goes through the real guard (inventory_sync withCleanCursor: resync, then once more), and the slot it frees lets the dirt be crafted', async (t) => {
+    const lines = [];
+    t.mock.method(console, 'log', (...a) => lines.push(a.join(' ')));
+    t.mock.method(console, 'warn', (...a) => lines.push(a.join(' ')));
+    const { guardInventory, RESYNC_MS } = await import('./library/inventory_sync.js');
+    const w = fakeWorld({ slots: fullInventory([[PILE, 70], ['pyrotech_compat:rock_igneous', 20], ['pyrotech_compat:rock_igneous', 10]]) });
+    useRegistry(t, w.bot);
+    const b = withRecipe(w, { result: 'dirt', input: PILE, per: 4 });
+    const move = w.bot.moveSlotItem;
+    let tries = 0;
+    w.bot.moveSlotItem = (from, to) => (++tries === 1 ? Promise.reject(new Error(`Server rejected transaction for clicking on slot ${from}, on window with id 0.`)) : move(from, to));
+    guardInventory(w.bot);
+    assert.equal(w.bot.moveSlotItem.rotnGuarded, true);
+    const t0 = Date.now();
+    await craftMore(w.bot, 'dirt', 2, skills.craftRecipe);
+    assert.equal(tries, 2, 'the guard tried once more');
+    assert.ok(lines.some(l => /^\[inventory\] moveSlotItem: Server rejected transaction .* Resyncing and trying once more\./.test(l)), lines.join('\n'));
+    assert.ok(lines.includes('[inventory] full: merged 10 pyrotech_compat:rock_igneous from slot 11 onto the 20 in slot 10: a slot is free'), lines.join('\n'));
+    assert.deepEqual([b.calls, b.dropped, count(w, 'dirt')], [[2], [], 2]);
+    assert.ok(Date.now() - t0 <= RESYNC_MS + 2000);
 });

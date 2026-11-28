@@ -25,12 +25,24 @@ export const resultHasRoom = (bot, name) => !inventoryFull(bot) || roomFor(bot, 
  * #696 review 1: how many of `name` the inventory takes now (its capacity, not room for one): each free usable slot
  * holds `max` (the result's stack size, from the recipe's result id), and each held stack of it its room up to its
  * stack size. 126 of 128 dirt and a full inventory take 2; a free slot and no sticks take 64.
+ * #696 round 2 review 1: `result` {id, metadata}: the recipe's own result, matched by type and metadata with no NBT
+ * (a bare "planks" matches every variant, and room in oak planks is none for spruce ones).
  */
-export function resultCapacity(bot, name, max = 64) {
+export function resultCapacity(bot, name, max = 64, result = null) {
     const usable = inv.view(bot).usable;
     const free = Math.max(0, inv.SLOTS.USABLE_TO - inv.SLOTS.USABLE_FROM + 1 - usable.length);
-    const room = usable.filter(s => itemMatches(s, name)).reduce((k, s) => k + Math.max(0, stackMax(bot, s) - (s.count ?? 0)), 0);
+    const same = result?.id != null
+        ? (s) => s.type === result.id && (s.metadata ?? 0) === (result.metadata ?? 0) && s.nbt == null
+        : (s) => itemMatches(s, name);
+    const room = usable.filter(same).reduce((k, s) => k + Math.max(0, stackMax(bot, s) - (s.count ?? 0)), 0);
     return free * max + room;
+}
+
+/** #696 round 2 review 4: a result's stack size by its name ("dirt:0", "biomesoplenty:dirt:1"), from the registry. */
+export function stackSizeOf(bot, name) {
+    const bare = String(name ?? '').replace(/:\d+$/, '');
+    const items = bot?.registry?.itemsByName ?? {};
+    return (items[bare] ?? items[bare.replace(/^minecraft:/, '')])?.stackSize ?? 64;
 }
 
 /**
@@ -124,10 +136,14 @@ export async function freeSlotByMerge(bot) {
  * now: (1) a merge frees a slot; else (2) one craft that must empty an ingredient's stack; else (3) none (it would be
  * thrown on the ground; no junk is tossed). 'room', 'one' or 'none'.
  */
-export async function makeCraftRoom(bot, name, ingredients, { per = 1, max = 64 } = {}) {
+export async function makeCraftRoom(bot, name, ingredients, { per = 1, max = 64, result = null, state = null } = {}) {
     // #696 review 1: room for one craft's whole result (`per` of it), not for one item.
-    if (resultCapacity(bot, name, max) >= per) return 'room';
-    if (await freeSlotByMerge(bot) && resultCapacity(bot, name, max) >= per) return 'room';
+    if (resultCapacity(bot, name, max, result) >= per) return 'room';
+    // #696 round 2 review 5 (the lead's rule: one pair): at most one merge per craft call (`state`, the caller's).
+    if (!state?.merged) {
+        if (state) state.merged = true;
+        if (await freeSlotByMerge(bot) && resultCapacity(bot, name, max, result) >= per) return 'room';
+    }
     return craftEmptiesStack(bot, ingredients) ? 'one' : 'none';
 }
 
