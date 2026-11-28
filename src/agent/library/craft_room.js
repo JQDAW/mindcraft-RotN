@@ -22,6 +22,18 @@ export function roomFor(bot, name) {
 export const resultHasRoom = (bot, name) => !inventoryFull(bot) || roomFor(bot, name);
 
 /**
+ * #696 review 1: how many of `name` the inventory takes now (its capacity, not room for one): each free usable slot
+ * holds `max` (the result's stack size, from the recipe's result id), and each held stack of it its room up to its
+ * stack size. 126 of 128 dirt and a full inventory take 2; a free slot and no sticks take 64.
+ */
+export function resultCapacity(bot, name, max = 64) {
+    const usable = inv.view(bot).usable;
+    const free = Math.max(0, inv.SLOTS.USABLE_TO - inv.SLOTS.USABLE_FROM + 1 - usable.length);
+    const room = usable.filter(s => itemMatches(s, name)).reduce((k, s) => k + Math.max(0, stackMax(bot, s) - (s.count ?? 0)), 0);
+    return free * max + room;
+}
+
+/**
  * Watch bot.craft for results thrown on the ground (#682 'craftResultDropped'). The listener never throws (a
  * throwing listener would make bot.craft reject after the throw). Returns {drops, stop}.
  */
@@ -108,13 +120,14 @@ export async function freeSlotByMerge(bot) {
 }
 
 /**
- * Soak 19 (B, the lead's answers 3 and 4): before a craft of `name`, with the inventory full and no stack of it with
- * room: (1) a merge frees a slot; else (2) one craft that must empty an ingredient's stack; else (3) none (it would be
+ * Soak 19 (B, the lead's answers 3 and 4): before a craft of `name` whose result (`per` of it) the inventory cannot take
+ * now: (1) a merge frees a slot; else (2) one craft that must empty an ingredient's stack; else (3) none (it would be
  * thrown on the ground; no junk is tossed). 'room', 'one' or 'none'.
  */
-export async function makeCraftRoom(bot, name, ingredients) {
-    if (resultHasRoom(bot, name)) return 'room';
-    if (await freeSlotByMerge(bot) && resultHasRoom(bot, name)) return 'room';
+export async function makeCraftRoom(bot, name, ingredients, { per = 1, max = 64 } = {}) {
+    // #696 review 1: room for one craft's whole result (`per` of it), not for one item.
+    if (resultCapacity(bot, name, max) >= per) return 'room';
+    if (await freeSlotByMerge(bot) && resultCapacity(bot, name, max) >= per) return 'room';
     return craftEmptiesStack(bot, ingredients) ? 'one' : 'none';
 }
 
