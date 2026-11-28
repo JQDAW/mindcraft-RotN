@@ -3965,8 +3965,8 @@ test('#693 review 3: the repair is not stopped by a hit from a mob the fight cou
     const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(-0.5, 64, -0.5) };
     const other = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
     const s = heldSetup({ weapon: true, plan: false, held: 'none' });
-    let inReach = zombie;
-    s.o.meleeNear = () => [zombie];
+    let inReach = zombie, near = [zombie];
+    s.o.meleeNear = () => near;
     s.o.mobInReach = () => inReach;
     s.o.repairBlocks = () => 4;
     let abort = null;
@@ -3978,11 +3978,23 @@ test('#693 review 3: the repair is not stopped by a hit from a mob the fight cou
     const bot = s.agent.bot;
     bot.health = 17; // hit for 3 since the repair began (20)
     assert.equal(abort(), null, 'the blocked zombie\'s hit: the repair goes on');
-    bot.health = 10; // at or below the 10.5 a zombie may hit for
+    // #693 round 2 review 3 (changed on purpose, the lead's answer): at or below the 10.5 a zombie may hit for, the repair
+    // goes on too while health is above BLOCKED_REPAIR.minHealth (4) (the stop there made a repair restart loop); at 4 it stops.
+    bot.health = 10;
+    assert.equal(abort(), null);
+    bot.health = 4;
     assert.equal(abort(), 'hit by a zombie');
     bot.health = 17;
-    inReach = other; // a mob the fight was not refused at
+    inReach = other; near = [other]; // a mob the fight was not refused at
     assert.equal(abort(), 'hit by a zombie');
+    // #693 round 2 review 1: the blocked zombie nearest (what mobInReach names) and another in sight in reach, hitting: the
+    // soak 11 A1 stop holds (the exemption needs every melee mob in shelter reach to be recently blocked).
+    const b = { id: 9, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) }; // 2 blocks, in reach (3)
+    inReach = zombie; near = [zombie, b];
+    assert.equal(abort(), 'hit by a zombie');
+    // Out of shelter reach, the other one does not count: the repair goes on.
+    b.position = new Vec3(4.5, 64, 0.5);
+    assert.equal(abort(), null);
 });
 
 test('#592 review nit 6: armed, a zombie in the roof cell over the bot, the shelter open beside: the fight first (cornered), not a re-seal try', async (t) => {

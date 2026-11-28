@@ -168,7 +168,7 @@ export function resetNight(agent, why) {
     const n = agent?._night;
     if (!n) return;
     restoreCowardice(agent, n);
-    Object.assign(n, { pit: false, pitNext: false, pitTried: false, leftDeathSpot: false, escapeSeen: false, relocTries: 0, relocPending: false, relocWaitUntil: null, descended: false, pitProgress: {}, burrowSteps: 0, burrowNoneAt: null, nightBurrowTried: null, nightBurrowWhy: null, repairFirstFor: null, fightFirstSaid: null, abortSaid: null, badCells: null, gatherTried: false, ...GROUND_CLEAR, groundSkip: [] });
+    Object.assign(n, { pit: false, pitNext: false, pitTried: false, leftDeathSpot: false, escapeSeen: false, relocTries: 0, relocPending: false, relocWaitUntil: null, descended: false, pitProgress: {}, burrowSteps: 0, burrowNoneAt: null, nightBurrowTried: null, nightBurrowWhy: null, repairFirstFor: null, fightFirstSaid: null, blockedSaid: null, abortSaid: null, badCells: null, gatherTried: false, ...GROUND_CLEAR, groundSkip: [] });
     if (n.state !== 'day') console.log(`[night] ${why}: not in a shelter any more`);
     Object.assign(n, { state: 'day', site: null, attempts: 0, nextAt: 0, checkedAt: null, duskAt: null, stopping: false, toldGiver: false, repairStall: null, digAt: null });
     Object.assign(n, { clears: [], tolerated: false, clearSaid: false, keepSaid: null, leaveFrom: null, exitTries: 0, exitAt: null, mobSince: null, mobSaid: false, closedOn: null, unsettled: 0, ...MORNING_CLEAR });
@@ -845,6 +845,12 @@ export const REARM_AFTER = [REPAIR_LABEL, BACK_AWAY_LABEL, POCKET_LABEL, BURROW_
  * within `crowd` (rotn-data: the club kills one zombie in about 7 hits; it cannot win against two).
  */
 export const FIGHT_FIRST = { range: 4, crowd: 8 };
+/**
+ * #693 round 2 review 3 (the lead's answer): a repair under hits from mobs the fight from inside could not hit (every
+ * melee mob in shelter reach recently blocked) goes on while health is above minHealth; at or below it a hit stops it.
+ */
+export const BLOCKED_REPAIR = { minHealth: 4 };
+
 /** The melee mobs (threats.shelterTarget) within range of the bot. */
 export function meleeMobsNear(bot, range = FIGHT_FIRST.crowd) {
     const here = bot?.entity?.position;
@@ -1630,7 +1636,7 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
         if (spent) n.lastShelter = spent.clone?.() ?? spent;
         n.state = 'day';
         restoreCowardice(agent, n);
-        Object.assign(n, { sealedShaft: false, sealClimbTried: false, pitTried: false, leftDeathSpot: false, escapeSeen: false, relocTries: 0, relocPending: false, relocWaitUntil: null, descended: false, pitProgress: {}, leaveFrom: null, burrowSteps: 0, burrowNoneAt: null, nightBurrowTried: null, nightBurrowWhy: null, repairFirstFor: null, fightFirstSaid: null, abortSaid: null, badCells: null, gatherTried: false, ...GROUND_CLEAR, groundSkip: [] });
+        Object.assign(n, { sealedShaft: false, sealClimbTried: false, pitTried: false, leftDeathSpot: false, escapeSeen: false, relocTries: 0, relocPending: false, relocWaitUntil: null, descended: false, pitProgress: {}, leaveFrom: null, burrowSteps: 0, burrowNoneAt: null, nightBurrowTried: null, nightBurrowWhy: null, repairFirstFor: null, fightFirstSaid: null, blockedSaid: null, abortSaid: null, badCells: null, gatherTried: false, ...GROUND_CLEAR, groundSkip: [] });
         line(agent, '[night] morning: back to work');
         return null;
     }
@@ -2376,11 +2382,18 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
             const skipKeys = new Set(skip.map(key3));
             const abort = () => {
                 const hitter = Number.isFinite(bot.health) && Number.isFinite(startHealth) && bot.health < startHealth ? ops.mobInReach?.(bot) : null;
-                // #693 review 3 (the lead's decision): a hit from a mob the fight from inside could not hit within the last
-                // 2 min (recentlyBlocked) does not stop the repair (stopping it to fight that mob is the soak 19 loop again,
-                // a repair started and stopped at every hit): closing the shelter stops its hits. At a health its next hit
-                // may take, it does (the next tick backs away, burrows or hits back, once per mob).
-                if (hitter && (ops.recentlyBlocked ?? recentlyBlocked)(bot, hitter) && !(bot.health <= maxHitOf(hitter))) return heldAbort();
+                // #693 review 3 (the lead's decision): a hit while every melee mob in shelter reach is one the fight from
+                // inside could not hit within the last 2 min (recentlyBlocked) does not stop the repair (stopping it to fight
+                // that mob is the soak 19 loop again, a repair started and stopped at every hit): closing the shelter stops
+                // its hits. #693 round 2 review 1: every one, not the nearest only (a blocked zombie nearest and another in
+                // sight hitting: the soak 11 A1 stop holds for that one). #693 round 2 review 3 (the lead's answer): at a
+                // health its next hit may take, the stop made a repair restart loop (a repair started and stopped at every
+                // hit, 50 in 50 s: the way out had been tried, and the cornered hand fight skips the blocked mob), so the
+                // repair goes on above BLOCKED_REPAIR.minHealth (4); at or below it a hit stops it as before.
+                const inShelterReachOf = ops.inShelterReach ?? inShelterReach;
+                const reachable = hitter ? (ops.meleeNear ?? meleeMobsNear)(bot, FIGHT_FIRST.crowd).filter(m => inShelterReachOf(bot, m)) : [];
+                const allBlocked = reachable.length > 0 && reachable.every(m => (ops.recentlyBlocked ?? recentlyBlocked)(bot, m));
+                if (hitter && allBlocked && bot.health > BLOCKED_REPAIR.minHealth) return heldAbort();
                 if (hitter) return `hit by ${aMob(hitter.name ?? 'hostile mob')}`;
                 return heldAbort();
             };
