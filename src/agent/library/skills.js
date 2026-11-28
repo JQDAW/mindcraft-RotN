@@ -1508,7 +1508,9 @@ export async function defendInPlace(bot, isEnemy=(entity) => mc.isHostile(entity
     // let through stays this fight's target (its back-off holds again from the fight's start, markHurtFight), so the fight
     // runs its blockedMs and ends with its own reason, not "nothing left in reach".
     const hurtFights = new Set();
-    const nearest = () => world.getNearestEntityWhere(bot, (e) => isEnemy(e) && inShelterReach(bot, e) && (hurtFights.has(e.id) || !shelterBlocked(bot, e)), SHELTER_FIGHT.reach + 1);
+    // #693 round 3 nit 3: one now per look, for the back-off check here and markHurtFight below.
+    let lookNow = Date.now();
+    const nearest = () => { lookNow = Date.now(); return world.getNearestEntityWhere(bot, (e) => isEnemy(e) && inShelterReach(bot, e) && (hurtFights.has(e.id) || !shelterBlocked(bot, e, lookNow)), SHELTER_FIGHT.reach + 1); };
     const journal = fightJournal(bot, 'shelter'); // G4 #5: "[survival] fight start/end"
     let outcome = 'gone';
     let last = null; // the swing before: {mob, item, sinceMs, before}, journaled at the next look
@@ -1530,7 +1532,7 @@ export async function defendInPlace(bot, isEnemy=(entity) => mc.isHostile(entity
             if (same.id !== enemy.id || health === null || health !== same.health) Object.assign(same, { id: enemy.id, health, hits: 0 });
             else if (!pressed && same.hits >= SHELTER_FIGHT.sameTargetSwings) { why = `${same.hits} hits did not hurt the ${enemy.name}`; outcome = 'capped'; break; }
             journal.start(enemy);
-            if (markHurtFight(bot, enemy)) hurtFights.add(enemy.id); // #693 review 3: a fight a hurt let through is that back-off's one
+            if (markHurtFight(bot, enemy, lookNow)) hurtFights.add(enemy.id); // #693 review 3: a fight a hurt let through is that back-off's one
             await equipHighestAttack(bot, fight); // just before the swing (#334 nit)
             journal.weapon(); // soak 7 (c): what it holds
             const item = bot.heldItem ?? null;
