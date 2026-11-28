@@ -39,7 +39,8 @@ export async function awaitDrop(bot, block, { gained = () => false, gave = () =>
     const rose = () => gained() || other().length > 0;
     if (gained()) { await doPickup(); return { outcome: 'counted', line: null }; }
     const centre = { x: cell.x + 0.5, y: cell.y + 0.5, z: cell.z + 0.5 };
-    const nearCell = (e) => !!e && e.name === 'item' && !!e.position && dist(e.position, centre) <= DROP_WAIT.near && !before?.has(e.id);
+    const nearAny = (e) => !!e && e.name === 'item' && !!e.position && dist(e.position, centre) <= DROP_WAIT.near;
+    const nearCell = (e) => nearAny(e) && !before?.has(e.id);
     const self = bot.entity;
     let seen = Object.values(bot.entities ?? {}).find(nearCell) ?? null;
     let seenAt = seen ? start : null;
@@ -49,7 +50,9 @@ export async function awaitDrop(bot, block, { gained = () => false, gave = () =>
     const onCollect = (collector, collected) => {
         try {
             const mine = collector === self || (collector?.id != null && collector.id === self?.id);
-            if (mine && collectAt === null && (!seen || collected === seen || collected?.id === seen?.id || nearCell(collected))) collectAt = Date.now();
+            // #697 round 2 nit 1: a collect of any item near the cell, an older one too (the new drop may have merged
+            // into it on the server, and its set_slot be swallowed: 'server', not 'gone').
+            if (mine && collectAt === null && (!seen || collected === seen || collected?.id === seen?.id || nearAny(collected))) collectAt = Date.now();
         } catch { /* ignored */ }
     };
     try { bot.on?.('entitySpawn', onSpawn); bot.on?.('playerCollect', onCollect); } catch { /* no events */ }
