@@ -47,3 +47,45 @@ test('soak 20 (S20b, 5c): a burrow step down with the pickaxe in the off hand: t
     assert.equal(dug.length, 2, JSON.stringify(r));
     assert.equal(offName(w), 'stone_pickaxe', `back in the off hand (${JSON.stringify(r)})`);
 });
+
+// #708 review 2: the off hand is put back only when it is empty or holds what the main hand held (offHandToolBack's swap
+// with a full inventory); a shield or food put there since stays.
+test('#708 review 2: a shield put into the off hand during the dig stays; the swap case (the main-hand stack in the off hand) is put back', async (t) => {
+    quiet(t);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 24], 10: ['shield', 1] } });
+    useRegistry(t, w.bot);
+    await skills.withOffHandPickaxe(w.bot, async () => {
+        await skills.offHandToolBack(w.bot);
+        const shield = w.bot.inventory.items().find(i => i.name === 'shield');
+        await w.bot.equip(shield, 'off-hand');
+    });
+    assert.equal(offName(w), 'shield', 'the shield stays');
+    // The swap: the main-hand dirt went into the off hand, the pickaxe into the main hand; it is swapped back.
+    const s = fakeWorld({ at: new Vec3(0, 64, 0), slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 24] } });
+    __setRegistryForTest(s.bot.registry);
+    await skills.withOffHandPickaxe(s.bot, () => {
+        const pick = s.bot.inventory.slots[SLOT.OFF_HAND];
+        const dirt = s.bot.inventory.slots[36];
+        s.bot.inventory.slots[SLOT.OFF_HAND] = dirt; s.bot.inventory.slots[36] = pick; // what equip(off, 'hand') did with no free slot
+        if (dirt) dirt.slot = SLOT.OFF_HAND;
+        if (pick) pick.slot = 36;
+        return Promise.resolve();
+    });
+    assert.equal(offName(s), 'stone_pickaxe', 'swapped back');
+});
+
+// #708 review 1, 6: the back-away's digs go through breakBlockAt (mineflayer-tool reads items() only), so its wrapper is
+// a guard; here a dig that does take the off-hand pickaxe (as installDigHands may) has it back when the digs end.
+test('#708 review 6 (guard): a back-away whose dig takes the off-hand pickaxe has it back in the off hand after the digs', async (t) => {
+    quiet(t);
+    const { backAway } = await import('./library/shelter.js');
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), ground: [{ below: 64, block: 'dirt' }], set: { '-1,64,0': 'dirt', '-1,65,0': 'dirt' }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 8] } });
+    useRegistry(t, w.bot);
+    const dig = w.bot.dig;
+    const dug = [];
+    w.bot.dig = async (block, ...rest) => { await skills.offHandToolBack(w.bot); dug.push(`${block.position}`); return dig.call(w.bot, block, ...rest); };
+    const plan = { dir: new Vec3(-1, 0, 0), to: new Vec3(-1, 64, 0), dig: [new Vec3(-1, 65, 0), new Vec3(-1, 64, 0)], seal: [new Vec3(0, 64, 0), new Vec3(0, 65, 0)] };
+    await backAway(w.bot, plan);
+    assert.equal(dug.length, 2, dug.join(' '));
+    assert.equal(offName(w), 'stone_pickaxe');
+});

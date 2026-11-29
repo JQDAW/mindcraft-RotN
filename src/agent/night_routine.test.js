@@ -4770,3 +4770,103 @@ test('#706 round 2 nit 3: serverRefused with a stuck cell: the stuck line has no
     const usual = await run1({});
     assert.ok(usual.includes('[night] the block at 0, 66, 0 does not stay: that site is left for the night; another next'), usual.join('\n'));
 });
+
+// #708 review 4: a mob whose reach is not known may hit from farther than the 0.6-width reach; hurt recently (not by
+// the world) while none is within its own reach, the nearest within the 3-block fight reach counts as reaching.
+test('#708 review 4: mobReaching after a recent melee hurt counts a melee mob within 3 blocks; a fall or no hurt does not', async (t) => {
+    quiet(t);
+    const { mobReaching } = await import('./night_routine.js');
+    const agent = fakeAgent({ t: NIGHT });
+    const bot = agent.bot;
+    const z = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) }; // 2.0 off
+    bot.entities = { 1: bot.entity, 7: z };
+    bot.food = 20;
+    assert.equal(mobReaching(bot), null, 'no hurt: out of its own reach');
+    Object.assign(bot, { lastDamageTime: Date.now(), lastDamageTaken: 3, lastDamageCause: null });
+    assert.equal(mobReaching(bot), z, 'hurt just now: within the fight reach counts');
+    bot.lastDamageCause = 'fall';
+    assert.equal(mobReaching(bot), null, 'a fall is not a hit');
+    Object.assign(bot, { lastDamageCause: null, lastDamageTime: Date.now() - 4000 });
+    assert.equal(mobReaching(bot), null, 'older than PROVOKED_MS');
+});
+
+test('#708 review 4: the j:2700 scene after a recent melee hurt: the escape (back away), not the repair first', async (t) => {
+    quiet(t);
+    const { mobReaching } = await import('./night_routine.js');
+    const s = heldSetup({ weapon: true, plan: true, held: 'none' });
+    const a = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) };
+    const b = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5) };
+    s.agent.bot.entities = { 1: s.agent.bot.entity, 7: a, 8: b };
+    s.o.meleeNear = () => [a, b];
+    s.o.mobInReach = () => a;
+    s.o.mobReaches = (bot) => mobReaching(bot);
+    s.o.repairBlocks = () => 24;
+    Object.assign(s.agent.bot, { food: 20, lastDamageTaken: 3, lastDamageCause: null });
+    nightTick(s.agent, { now: 0, ops: s.o });
+    await settle(s.agent);
+    s.o.open = s.opening;
+    s.agent.bot.lastDamageTime = Date.now(); // hit just before the breach is checked
+    nightTick(s.agent, { now: 1, ops: s.o });
+    nightTick(s.agent, { now: CHECK_MS + 1, ops: s.o });
+    await settle(s.agent);
+    assert.equal(s.o.backs, 1, s.agent.chat.join('\n'));
+    assert.ok(!s.agent.chat.some(l => /repairing first/.test(l)), s.agent.chat.join('\n'));
+});
+
+// #708 review 3: (a) told apart from (b): with no block held (b) cannot run; the real reach alone keeps the bot in.
+test('#708 review 3: the j:2700 scene with no block held: no back-away by (a) alone (the reach); without mobReaches it backs away', async (t) => {
+    quiet(t);
+    const { mobReaching } = await import('./night_routine.js');
+    const setup = (withReach) => {
+        const s = heldSetup({ weapon: true, plan: true, held: 'none' });
+        const a = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) };
+        const b = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5) };
+        s.agent.bot.entities = { 1: s.agent.bot.entity, 7: a, 8: b };
+        s.o.meleeNear = () => [a, b];
+        s.o.mobInReach = () => a;
+        if (withReach) s.o.mobReaches = (bot) => mobReaching(bot);
+        s.o.repairBlocks = () => 0;
+        return s;
+    };
+    const real = setup(true);
+    await breachAt(real);
+    assert.equal(real.o.backs, undefined, real.agent.chat.join('\n'));
+    const old = setup(false);
+    await breachAt(old);
+    assert.equal(old.o.backs, 1, 'the 3-block reach (develop) backs away');
+});
+
+// #708 review 1 and 6: the [hands] line at the back-away and the burrow; the burrow's open-cells line.
+test('#708 review 1, 6: the hands are logged at the back-away and at the burrow, with the open cells before each', async (t) => {
+    quiet(t);
+    const logs = [];
+    t.mock.method(console, 'log', (...x) => logs.push(x.join(' ')));
+    const { mobReaching } = await import('./night_routine.js');
+    const s = heldSetup({ weapon: true, plan: true, held: 'none' });
+    const a = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
+    const b = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5) };
+    s.agent.bot.entities = { 1: s.agent.bot.entity, 7: a, 8: b };
+    s.agent.bot.heldItem = { name: 'dirt', count: 24 };
+    s.agent.bot.inventory = { ...(s.agent.bot.inventory ?? {}), slots: Object.assign(new Array(46).fill(null), { 45: { name: 'stone_pickaxe', count: 1 } }) };
+    s.o.meleeNear = () => [a, b];
+    s.o.mobInReach = () => a;
+    s.o.mobReaches = (bot) => mobReaching(bot);
+    s.o.repairBlocks = () => 24;
+    await breachAt(s);
+    assert.ok(logs.includes('[hands] at the back-away: main hand 24 dirt, off hand 1 stone_pickaxe'), logs.join('\n'));
+    // No back-away plan: the burrow, with its open-cells and hands lines first.
+    const logs2 = [];
+    t.mock.method(console, 'log', (...x) => logs2.push(x.join(' ')));
+    const u = heldSetup({ weapon: true, plan: false, held: 'none' });
+    u.agent.bot.entities = { 1: u.agent.bot.entity, 7: a, 8: b };
+    u.o.meleeNear = () => [a, b];
+    u.o.mobInReach = () => a;
+    u.o.mobReaches = (bot) => mobReaching(bot);
+    u.o.repairBlocks = () => 0;
+    u.o.burrowAway = () => Promise.resolve({ steps: 0, stopped: 'cornered', why: 'no step' });
+    await breachAt(u);
+    const at = logs2.indexOf('[night] the shelter is open at 1, 64, 0; 1, 65, 0 (the burrow below)');
+    assert.ok(at >= 0, logs2.join('\n'));
+    assert.match(logs2[at + 1], /^\[hands\] at the burrow: main hand /);
+    assert.ok(u.agent.chat.some(l => /burrowing away from it \(a step down first\)$/.test(l)), u.agent.chat.join('\n'));
+});

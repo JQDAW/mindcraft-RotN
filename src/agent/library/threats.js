@@ -352,6 +352,11 @@ export function inMeleeReach(bot, entity, slack = REACH_SLACK) {
  * withinMs (default PROVOKED_MS) that the world did not do (a fall, starving), with the mob within
  * its reach.
  */
+/** #708 review 4: the bot was hurt in the last withinMs (PROVOKED_MS), and not by the world (a fall, starving). */
+export function hurtRecently(bot, now = Date.now(), withinMs = PROVOKED_MS) {
+    return now - (bot?.lastDamageTime ?? -Infinity) <= withinMs && !worldDamage(bot);
+}
+
 export function hurtingInReach(bot, entity, now = Date.now(), withinMs = PROVOKED_MS) {
     return now - (bot?.lastDamageTime ?? -Infinity) <= withinMs && !worldDamage(bot) && inMeleeReach(bot, entity);
 }
