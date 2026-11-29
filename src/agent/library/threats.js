@@ -357,6 +357,11 @@ const POISON_EFFECT = 19, WITHER_EFFECT = 20;
 /**
  * #708 round 2 review 2: a hurt a mob's hit may have done: 2 or more (fire, poison and wither ticks are 1; a zombie hits
  * 3 and up), the bot not on fire (entity flag 0x01), not in lava, not out of air, and no poison or wither on it.
+ * #708 round 3 review 4, the fields it reads: bot.lastDamageTaken (damage_record.js, from the 'health' events);
+ * bot.entity.metadata[0] (mineflayer's entity_metadata for the bot's own entity: the flags byte, 0x01 burning);
+ * bot.entity.effects (mineflayer's entity_effect / remove_entity_effect, keyed by the 1.12 effect id); bot.blockAt at
+ * the feet and the head (lava); bot.oxygenLevel (mineflayer's breath, 0-20). A field that is missing counts as not
+ * burning, no effect, air left.
  */
 export function mobLikeHurt(bot) {
     if (!((bot?.lastDamageTaken ?? 0) >= 2)) return false;

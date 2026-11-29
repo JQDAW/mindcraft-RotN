@@ -4906,7 +4906,7 @@ test('#708 round 2 review 3: the repair\'s hit abort is remembered; mobReaching 
     s.o.repairBlocks = () => 4;
     s.o.buildShelter = (bot, opts = {}) => {
         if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
-        bot.health = 14;
+        Object.assign(bot, { health: 14, food: 20, lastDamageTime: Date.now(), lastDamageTaken: 6, lastDamageCause: null }); // a zombie's hit
         const why = opts.abort();
         return Promise.resolve({ closed: false, feet: opts.site, placed: 0, line: 'Shelter is not closed', aborted: why });
     };
@@ -4921,4 +4921,37 @@ test('#708 round 2 review 3: the repair\'s hit abort is remembered; mobReaching 
     assert.equal(mobReaching(bot), far, 'the repair\'s hit 5 s ago still counts');
     bot.rotnRepairHitAt = Date.now() - REPAIR_HIT.ms - 1;
     assert.equal(mobReaching(bot), null, 'past REPAIR_HIT.ms');
+});
+
+// #708 round 3 review 2: a tick that was no mob's hit (1 point, burning) does not stop the repair and is not remembered.
+test('#708 round 3 review 2: the repair\'s hit abort ignores a 1-point tick and a burning bot, and remembers only a mob-like hit', async (t) => {
+    quiet(t);
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
+    const run = async (hurt) => {
+        const s = heldSetup({ plan: false, held: 'none' });
+        s.o.mobInReach = () => zombie;
+        s.o.repairBlocks = () => 4;
+        const aborts = [];
+        s.o.buildShelter = (bot, opts = {}) => {
+            if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
+            hurt(bot);
+            aborts.push(opts.abort());
+            return Promise.resolve({ closed: true, feet: opts.site, placed: 1, line: 'Shelter closed' });
+        };
+        await breachAt(s);
+        return { aborts, at: s.agent.bot.rotnRepairHitAt };
+    };
+    const tick = await run((bot) => Object.assign(bot, { health: 19, food: 20, lastDamageTime: Date.now(), lastDamageTaken: 1, lastDamageCause: null }));
+    assert.deepEqual(tick.aborts, [null], 'a 1-point tick: the repair goes on');
+    assert.equal(tick.at, undefined);
+    const burning = await run((bot) => { Object.assign(bot, { health: 16, food: 20, lastDamageTime: Date.now(), lastDamageTaken: 4, lastDamageCause: null }); bot.entity.metadata = [0x01]; });
+    assert.deepEqual(burning.aborts, [null], 'burning: the repair goes on');
+    assert.equal(burning.at, undefined);
+    const hit = await run((bot) => Object.assign(bot, { health: 14, food: 20, lastDamageTime: Date.now(), lastDamageTaken: 6, lastDamageCause: null }));
+    assert.deepEqual(hit.aborts, ['hit by a zombie']);
+    assert.ok(Number.isFinite(hit.at), 'a mob-like hit is remembered');
+    // No damage record at all (a drop with lastDamageTime unset): the repair stops as before, but nothing is remembered.
+    const bare = await run((bot) => { bot.health = 14; });
+    assert.deepEqual(bare.aborts, ['hit by a zombie']);
+    assert.equal(bare.at, undefined, 'not known to be a mob\'s hit');
 });

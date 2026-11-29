@@ -93,12 +93,12 @@ test('#708 review 6 (guard): a back-away whose dig takes the off-hand pickaxe ha
 // #708 round 2 review 1: the action boundary (action_manager.runAction -> hands.handsBefore) stowed the off-hand pickaxe
 // at the start of every non-mode action, the burrow's and the back-away's too: at 01:47:34 both pickaxes were in the
 // inventory. The night's escapes and repairs keep it in the off hand now; other actions still stow it.
-test('#708 round 2 review 1: through the real action boundary, the night escapes and repairs keep the off-hand pickaxe; other actions stow it', async (t) => {
+test('#708 round 2 review 1: through the real action boundary, the night escapes keep the off-hand pickaxe; the repair (round 3, develop\'s) and other actions stow it', async (t) => {
     quiet(t);
     const { ActionManager } = await import('./action_manager.js');
     const { REPAIR_LABEL, BACK_AWAY_LABEL, POCKET_LABEL, BURROW_LABEL } = await import('./library/night.js');
     const { KEEP_OFF_HAND } = await import('./library/hands.js');
-    assert.deepEqual([...KEEP_OFF_HAND].sort(), [BACK_AWAY_LABEL, BURROW_LABEL, POCKET_LABEL, REPAIR_LABEL].sort());
+    assert.deepEqual([...KEEP_OFF_HAND].sort(), [BACK_AWAY_LABEL, BURROW_LABEL, POCKET_LABEL].sort());
     const atStart = async (label) => {
         const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 24] } });
         __setRegistryForTest(w.bot.registry);
@@ -109,6 +109,45 @@ test('#708 round 2 review 1: through the real action boundary, the night escapes
         return seen;
     };
     t.after(() => __setRegistryForTest(null));
-    for (const label of [BURROW_LABEL, BACK_AWAY_LABEL, POCKET_LABEL, REPAIR_LABEL]) assert.equal(await atStart(label), 'stone_pickaxe', `${label}: kept in the off hand`);
+    for (const label of [BURROW_LABEL, BACK_AWAY_LABEL, POCKET_LABEL]) assert.equal(await atStart(label), 'stone_pickaxe', `${label}: kept in the off hand`);
+    assert.equal(await atStart(REPAIR_LABEL), null, 'the repair: stowed, as on develop (round 3 review 1)');
     assert.equal(await atStart('action:collectBlocks'), null, 'another action: stowed for the tool choosers, as before');
+});
+
+// #708 round 3 review 1 (the lead): the repair stows the pickaxe as on develop, so its breaks through breakBlockAt (whose
+// tool choice reads items() only) still clear cobblestone with a pickaxe that was only in the off hand.
+test('#708 round 3 review 1: clearSpace on cobblestone through the repair action, the pickaxe only in the off hand: broken', async (t) => {
+    quiet(t);
+    const { ActionManager } = await import('./action_manager.js');
+    const { REPAIR_LABEL } = await import('./library/night.js');
+    const { clearSpace } = await import('./library/shelter.js');
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'cobblestone' }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 24] } });
+    useRegistry(t, w.bot);
+    const manager = new ActionManager({ bot: w.bot, clearBotLogs() {}, cleanKill() {} });
+    let ok = null;
+    await manager.runAction(REPAIR_LABEL, async () => { ok = await clearSpace(w.bot, new Vec3(0, 65, 0)); }, { timeout: 0 });
+    assert.equal(ok, true);
+    assert.equal(w.bot.blockAt(new Vec3(0, 65, 0)).name, 'air');
+});
+
+// #708 round 3 review 3: through the action boundary and a real burrow step, a death right after the step's digs finds
+// the pickaxe in the off hand (what Corpse Complex keeps).
+test('#708 round 3 review 3: through ActionManager and takeBurrowStep, the off hand holds the pickaxe right after the digs (a death there keeps it)', async (t) => {
+    quiet(t);
+    const { ActionManager } = await import('./action_manager.js');
+    const { BURROW_LABEL } = await import('./library/night.js');
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), ground: [{ below: 64, block: 'dirt' }], slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 8] } });
+    useRegistry(t, w.bot);
+    const dig = w.bot.dig;
+    let tookIt = 0;
+    w.bot.dig = async (block, ...rest) => { if (await skills.offHandToolBack(w.bot)) tookIt++; return dig.call(w.bot, block, ...rest); };
+    const manager = new ActionManager({ bot: w.bot, clearBotLogs() {}, cleanKill() {} });
+    const step = { kind: 'down', to: new Vec3(0, 62, 0), dig: [new Vec3(0, 63, 0), new Vec3(0, 62, 0)], seal: [new Vec3(0, 64, 0)] };
+    let atDeath = null;
+    await manager.runAction(BURROW_LABEL, async () => {
+        await takeBurrowStep(w.bot, step);
+        atDeath = offName(w); // a death here: before handsAfter's re-arm
+    }, { timeout: 0 });
+    assert.ok(tookIt >= 1, 'a dig took it');
+    assert.equal(atDeath, 'stone_pickaxe');
 });
