@@ -4874,19 +4874,20 @@ test('#708 review 1, 6: the hands are logged at the back-away and at the burrow,
 
 // #708 round 2 review 2: only a hit a mob may have done counts as "hurt just now" (fire, lava, poison, wither and drowning
 // ticks did count before).
-test('#708 round 2 review 2: hurtRecently counts a mob-like hit only (2 or more; not on fire, in lava, out of air, poisoned or withered)', async () => {
+test('#708 round 2 review 2, round 4: hurtRecently counts a mob-like hit only (2 or more; not in lava or out of air); burning, poisoned or withered still counts', async () => {
     const { hurtRecently } = await import('./library/threats.js');
     const blocks = {};
     const base = () => ({ food: 20, lastDamageTime: Date.now(), lastDamageTaken: 3, lastDamageCause: null, oxygenLevel: 20,
         entity: { position: new Vec3(0.5, 64, 0.5), metadata: [0], effects: {} }, blockAt: (p) => ({ name: blocks[`${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`] ?? 'air' }) });
     assert.equal(hurtRecently(base()), true, 'a zombie\'s 3');
     assert.equal(hurtRecently({ ...base(), lastDamageTaken: 1 }), false, 'a tick of 1');
+    // #708 round 4 review 1 (the lead): a fire zombie's or a cave spider's hit sets these states; the hit still counts.
     const fire = base(); fire.entity.metadata = [0x01];
-    assert.equal(hurtRecently(fire), false, 'on fire');
+    assert.equal(hurtRecently(fire), true, 'on fire: a fire zombie\'s hit');
     const poison = base(); poison.entity.effects = { 19: { id: 19, amplifier: 0 } };
-    assert.equal(hurtRecently(poison), false, 'poisoned');
+    assert.equal(hurtRecently(poison), true, 'poisoned: a cave spider\'s hit');
     const wither = base(); wither.entity.effects = { 20: { id: 20, amplifier: 0 } };
-    assert.equal(hurtRecently(wither), false, 'withered');
+    assert.equal(hurtRecently(wither), true, 'withered');
     assert.equal(hurtRecently({ ...base(), oxygenLevel: 0 }), false, 'drowning');
     blocks['0,64,0'] = 'lava';
     assert.equal(hurtRecently(base()), false, 'in lava');
@@ -4902,11 +4903,12 @@ test('#708 round 2 review 3: the repair\'s hit abort is remembered; mobReaching 
     assert.equal(REPAIR_HIT.ms, 10_000);
     const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
     const s = heldSetup({ plan: false, held: 'none' });
+    await recordDamage(s.agent.bot); // #708 round 4: a real damage record
     s.o.mobInReach = () => zombie;
     s.o.repairBlocks = () => 4;
     s.o.buildShelter = (bot, opts = {}) => {
         if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
-        Object.assign(bot, { health: 14, food: 20, lastDamageTime: Date.now(), lastDamageTaken: 6, lastDamageCause: null }); // a zombie's hit
+        hitTo(bot, 14); // a zombie's hit of 6
         const why = opts.abort();
         return Promise.resolve({ closed: false, feet: opts.site, placed: 0, line: 'Shelter is not closed', aborted: why });
     };
@@ -4923,35 +4925,92 @@ test('#708 round 2 review 3: the repair\'s hit abort is remembered; mobReaching 
     assert.equal(mobReaching(bot), null, 'past REPAIR_HIT.ms');
 });
 
-// #708 round 3 review 2: a tick that was no mob's hit (1 point, burning) does not stop the repair and is not remembered.
-test('#708 round 3 review 2: the repair\'s hit abort ignores a 1-point tick and a burning bot, and remembers only a mob-like hit', async (t) => {
+// #708 round 4 review 1 (the lead): the repair's abort stops on any mob-like hit since the repair started (damage_record's
+// lastMobHitAt), however long before the check, also while burning or poisoned (a fire zombie, a cave spider); a 1-point
+// tick alone does not. With a real damage record (bindDamageRecord on the fake bot's events).
+async function recordDamage(bot) {
+    const { bindDamageRecord } = await import('./damage_record.js');
+    const em = new EventEmitter();
+    bot.on = em.on.bind(em);
+    bot.emit = em.emit.bind(em);
+    bot.health ??= 20;
+    bot.food ??= 20;
+    bindDamageRecord(bot);
+}
+const hitTo = (bot, health) => { bot.health = health; bot.emit('health'); };
+async function repairAbort(t, hurt, { advanceMs = 0 } = {}) {
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
+    const s = heldSetup({ plan: false, held: 'none' });
+    await recordDamage(s.agent.bot);
+    s.o.mobInReach = () => zombie;
+    s.o.repairBlocks = () => 4;
+    const aborts = [];
+    s.o.buildShelter = (bot, opts = {}) => {
+        if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
+        hurt(bot);
+        if (advanceMs) t.mock.timers.tick(advanceMs);
+        aborts.push(opts.abort());
+        return Promise.resolve({ closed: true, feet: opts.site, placed: 1, line: 'Shelter closed' });
+    };
+    await breachAt(s);
+    return { aborts, at: s.agent.bot.rotnRepairHitAt };
+}
+
+test('#708 round 4 review 1: a mob hit 4 s before the repair\'s check still stops it (any hit since the start, not only the last 3 s)', async (t) => {
+    quiet(t);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const r = await repairAbort(t, (bot) => hitTo(bot, 14), { advanceMs: 4000 });
+    assert.deepEqual(r.aborts, ['hit by a zombie']);
+    assert.ok(Number.isFinite(r.at), 'remembered');
+});
+
+test('#708 round 4 review 1: a hit of 6 while burning or poisoned stops the repair; a 1-point tick alone does not', async (t) => {
+    quiet(t);
+    const burning = await repairAbort(t, (bot) => { bot.entity.metadata = [0x01]; hitTo(bot, 14); });
+    assert.deepEqual(burning.aborts, ['hit by a zombie'], 'a fire zombie\'s hit');
+    const poisoned = await repairAbort(t, (bot) => { bot.entity.effects = { 19: { id: 19, amplifier: 0 } }; hitTo(bot, 14); });
+    assert.deepEqual(poisoned.aborts, ['hit by a zombie'], 'a cave spider\'s hit');
+    const tick = await repairAbort(t, (bot) => hitTo(bot, 19));
+    assert.deepEqual(tick.aborts, [null], 'a 1-point tick: the repair goes on');
+    assert.equal(tick.at, undefined, 'not remembered');
+    // No damage record at all (a plain fake): a drop stops it as before, but nothing is remembered.
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
+    const s = heldSetup({ plan: false, held: 'none' });
+    s.o.mobInReach = () => zombie;
+    s.o.repairBlocks = () => 4;
+    const aborts = [];
+    s.o.buildShelter = (bot, opts = {}) => {
+        if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
+        bot.health = 14;
+        aborts.push(opts.abort());
+        return Promise.resolve({ closed: true, feet: opts.site, placed: 1, line: 'Shelter closed' });
+    };
+    await breachAt(s);
+    assert.deepEqual(aborts, ['hit by a zombie']);
+    assert.equal(s.agent.bot.rotnRepairHitAt, undefined);
+});
+
+test('#708 round 4 review 1: soak 11 (A1) with a real damage record: the repair stops when the zombie in reach hits; the next tick decides again', async (t) => {
     quiet(t);
     const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
-    const run = async (hurt) => {
-        const s = heldSetup({ plan: false, held: 'none' });
-        s.o.mobInReach = () => zombie;
-        s.o.repairBlocks = () => 4;
-        const aborts = [];
-        s.o.buildShelter = (bot, opts = {}) => {
-            if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
-            hurt(bot);
-            aborts.push(opts.abort());
-            return Promise.resolve({ closed: true, feet: opts.site, placed: 1, line: 'Shelter closed' });
-        };
-        await breachAt(s);
-        return { aborts, at: s.agent.bot.rotnRepairHitAt };
+    const s = heldSetup({ plan: false, held: 'none' });
+    await recordDamage(s.agent.bot);
+    s.o.mobInReach = () => zombie;
+    s.o.repairBlocks = () => 4;
+    const aborts = [];
+    s.o.buildShelter = (bot, opts = {}) => {
+        s.o.builds.push(opts.site ?? null);
+        if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
+        s.o.repairs.push({ site: opts.site, skip: [] });
+        aborts.push(opts.abort());
+        hitTo(bot, 14);
+        const why = opts.abort();
+        aborts.push(why);
+        return Promise.resolve({ closed: false, feet: opts.site, placed: 0, line: 'Shelter is not closed', aborted: why });
     };
-    const tick = await run((bot) => Object.assign(bot, { health: 19, food: 20, lastDamageTime: Date.now(), lastDamageTaken: 1, lastDamageCause: null }));
-    assert.deepEqual(tick.aborts, [null], 'a 1-point tick: the repair goes on');
-    assert.equal(tick.at, undefined);
-    const burning = await run((bot) => { Object.assign(bot, { health: 16, food: 20, lastDamageTime: Date.now(), lastDamageTaken: 4, lastDamageCause: null }); bot.entity.metadata = [0x01]; });
-    assert.deepEqual(burning.aborts, [null], 'burning: the repair goes on');
-    assert.equal(burning.at, undefined);
-    const hit = await run((bot) => Object.assign(bot, { health: 14, food: 20, lastDamageTime: Date.now(), lastDamageTaken: 6, lastDamageCause: null }));
-    assert.deepEqual(hit.aborts, ['hit by a zombie']);
-    assert.ok(Number.isFinite(hit.at), 'a mob-like hit is remembered');
-    // No damage record at all (a drop with lastDamageTime unset): the repair stops as before, but nothing is remembered.
-    const bare = await run((bot) => { bot.health = 14; });
-    assert.deepEqual(bare.aborts, ['hit by a zombie']);
-    assert.equal(bare.at, undefined, 'not known to be a mob\'s hit');
+    s.o.burrowAway = () => Promise.resolve({ steps: 1, site: SITE.offset(0, -2, 0), stopped: 'far' });
+    await breachAt(s);
+    assert.deepEqual(aborts, [null, 'hit by a zombie']);
+    assert.ok(Number.isFinite(s.agent.bot.lastDamageTime) && s.agent.bot.lastDamageTime > 0, 'a real lastDamageTime');
+    assert.ok(s.agent.chat.includes('[night] the repair stopped: hit by a zombie; deciding again'), s.agent.chat.join('\n'));
 });

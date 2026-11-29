@@ -13,6 +13,8 @@
  * within FALL.landedMs, or still in the air below the take-off point), but the real order and
  * timing on this server are to be confirmed in the next live run.
  */
+import { mobLikeHurt } from './library/threats.js';
+
 export const FALL = { minDrop: 3, landedMs: 1000 };
 
 /**
@@ -27,6 +29,7 @@ export function bindDamageRecord(bot) {
     bot.lastDamageTime = 0;
     bot.lastDamageTaken = 0;
     bot.lastDamageCause = null;
+    bot.lastMobHitAt = 0; // #708 round 4 review 1: the last drop a mob's hit may have done (threats.mobLikeHurt)
     bot.on('move', () => {
         const e = bot.entity;
         if (!e?.position) return;
@@ -44,10 +47,14 @@ export function bindDamageRecord(bot) {
                 || (air && Number.isFinite(y) && air.fromY - y > FALL.minDrop);
             const starving = bot.food === 0 && bot.lastDamageTaken <= 1;
             bot.lastDamageCause = fell ? 'fall' : starving ? 'starving' : null;
+            // #708 round 4 review 1: every mob-like drop is kept (the repair's abort asks "any since it started", not only
+            // the last drop, which a 1-point tick after the hit would hide).
+            if (!bot.lastDamageCause && mobLikeHurt(bot)) bot.lastMobHitAt = now;
         }
         prevHealth = bot.health;
     });
     bot.on('death', () => {
+        bot.lastMobHitAt = 0;
         bot.lastDamageTime = 0;
         bot.lastDamageTaken = 0;
         bot.lastDamageCause = null;

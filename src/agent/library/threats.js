@@ -352,23 +352,17 @@ export function inMeleeReach(bot, entity, slack = REACH_SLACK) {
  * withinMs (default PROVOKED_MS) that the world did not do (a fall, starving), with the mob within
  * its reach.
  */
-/** 1.12 effect ids (mineflayer's entity.effects keys): poison and wither hurt in ticks of 1. */
-const POISON_EFFECT = 19, WITHER_EFFECT = 20;
 /**
  * #708 round 2 review 2: a hurt a mob's hit may have done: 2 or more (fire, poison and wither ticks are 1; a zombie hits
- * 3 and up), the bot not on fire (entity flag 0x01), not in lava, not out of air, and no poison or wither on it.
- * #708 round 3 review 4, the fields it reads: bot.lastDamageTaken (damage_record.js, from the 'health' events);
- * bot.entity.metadata[0] (mineflayer's entity_metadata for the bot's own entity: the flags byte, 0x01 burning);
- * bot.entity.effects (mineflayer's entity_effect / remove_entity_effect, keyed by the 1.12 effect id); bot.blockAt at
- * the feet and the head (lava); bot.oxygenLevel (mineflayer's breath, 0-20). A field that is missing counts as not
- * burning, no effect, air left.
+ * 3 and up), the bot not in lava and not out of air. #708 round 4 review 1 (the lead): burning, poison and wither are no
+ * reason to ignore a hit (fire zombies and skeletons set the bot on fire, cave spiders poison it: their real hits were
+ * ignored); their own ticks of 1 are below 2 anyway.
+ * #708 round 3 review 4, the fields it reads: bot.lastDamageTaken (damage_record.js, from the 'health' events); bot.blockAt
+ * at the feet and the head (lava); bot.oxygenLevel (mineflayer's breath, 0-20). A missing oxygenLevel counts as air left.
  */
 export function mobLikeHurt(bot) {
     if (!((bot?.lastDamageTaken ?? 0) >= 2)) return false;
-    const e = bot.entity;
-    if (((e?.metadata?.[0] ?? 0) & 0x01) !== 0) return false;
-    if (e?.effects?.[POISON_EFFECT] || e?.effects?.[WITHER_EFFECT]) return false;
-    const p = e?.position;
+    const p = bot.entity?.position;
     const lava = (q) => /(^|:)(flowing_)?lava$/.test(bot.blockAt?.(q)?.name ?? '');
     if (p && (lava(p) || lava(p.offset(0, 1, 0)))) return false;
     if (Number.isFinite(bot.oxygenLevel) && bot.oxygenLevel <= 0) return false; // drowning

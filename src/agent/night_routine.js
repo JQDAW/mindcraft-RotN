@@ -2461,11 +2461,13 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
             const abortNow = () => now + (Date.now() - tickWall);
             const skipKeys = new Set(skip.map(key3));
             const abort = () => {
-                // #708 round 3 review 2: a tick that was no mob's hit (1 point, burning, in lava, out of air, poison, wither;
-                // threats.mobLikeHurt) does not stop the repair; with no damage record at all (lastDamageTime unset) a drop
-                // counts as before.
-                const tickOnly = Number.isFinite(bot.lastDamageTime) && !hurtRecently(bot);
-                const hitter = !tickOnly && Number.isFinite(bot.health) && Number.isFinite(startHealth) && bot.health < startHealth ? ops.mobInReach?.(bot) : null;
+                // #708 round 4 review 1 (the lead): any mob-like hit since the repair started (damage_record's lastMobHitAt:
+                // 2 or more, not lava, not out of air), however long before this check; a 1-point tick alone does not stop
+                // it. With no damage record at all (lastMobHitAt unset) a health drop counts, as before.
+                const recorded = Number.isFinite(bot.lastMobHitAt);
+                const mobHit = recorded && bot.lastMobHitAt >= tickWall;
+                const dropped = Number.isFinite(bot.health) && Number.isFinite(startHealth) && bot.health < startHealth;
+                const hitter = (recorded ? mobHit : dropped) ? ops.mobInReach?.(bot) : null;
                 // #693 review 3 (the lead's decision): a hit while every melee mob in shelter reach is one the fight from
                 // inside could not hit within the last 2 min (recentlyBlocked) does not stop the repair (stopping it to fight
                 // that mob is the soak 19 loop again, a repair started and stopped at every hit): closing the shelter stops
@@ -2479,8 +2481,8 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                 const allBlocked = reachable.length > 0 && reachable.every(m => (ops.recentlyBlocked ?? recentlyBlocked)(bot, m, abortNow()));
                 if (hitter && allBlocked && bot.health > BLOCKED_REPAIR.minHealth) return heldAbort();
                 if (hitter) {
-                    // #708 round 2 review 3; round 3 review 2: remembered only for a mob-like hit.
-                    if (hurtRecently(bot)) bot.rotnRepairHitAt = Date.now();
+                    // #708 round 2 review 3; round 3 review 2: remembered only for a mob-like hit (round 4: the record's).
+                    if (mobHit) bot.rotnRepairHitAt = Date.now();
                     return `hit by ${aMob(hitter.name ?? 'hostile mob')}`;
                 }
                 return heldAbort();
