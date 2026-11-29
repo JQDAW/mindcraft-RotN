@@ -63,7 +63,8 @@ export function attachRespawnEffectsLog(bot, { log = (m) => console.log(`[forge-
             done = true;
             clearTimeout(timer);
             bot.removeListener('setWindowItems:0', onWindow);
-            log(heldSlotLine(slot, bot.inventory?.slots, { window }));
+            // #703 review 3: from a timer or an event, a logger that throws must not become an uncaught error.
+            try { log(heldSlotLine(slot, bot.inventory?.slots, { window })); } catch { /* the line is lost, nothing else */ }
         };
         const onWindow = () => write(true);
         const timer = setTimeout(() => write(false), HELD_SLOT_WINDOW_MS);

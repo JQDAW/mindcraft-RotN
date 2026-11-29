@@ -519,7 +519,7 @@ mineflayer's `bot.dig` waits `block.digTime(heldItemType, …)` and then sends S
 
 **The server tick** (`fake-tick.js`, `startRotnWorld({ serverTick: true })`; soak 17): the serverbound play packets (`QUEUED`) are held and run at the next 50 ms tick in the order they came, then the dig model's delayed destroy, then window 0's `detectAndSendChanges` (fake-containers' `tickModel`: the slots last sent are kept, and each changed one is sent at the tick's end). An accepted click runs it at once quantity-only: recorded, not sent (`state.unsent`). The dig model then damages the held tool by one on every block the player breaks (`toolDamage`), and can send a broken block as a `multi_block_change` (`state.multiBlockChange`). Off by default: the other tests keep the immediate answers.
 
-**Respawns** (`fake-forge-server.js`): `respawnAfterDeath` (no effect packet, as `recreatePlayerEntity`) and `changeDimension` (the effects resent after the respawn, as `transferPlayerToDimension`). With window 0 (`fake-containers.js`, soak 20): `respawnAfterDeath({ keep })` empties the inventory, puts the kept stacks back at their slots and sets the held slot to 0, then sends the respawn, the position and window 0, but no `held_item_slot`. `changeDimension(dimension)` keeps the inventory and the held slot, and sends the respawn, the position, window 0, the health and the server's `held_item_slot`. Every `held_item_slot` from the client is recorded in `state.heldLog`.
+**Respawns** (`fake-forge-server.js`): `respawnAfterDeath` (no effect packet, as `recreatePlayerEntity`) and `changeDimension` (the effects resent after the respawn, as `transferPlayerToDimension`). With window 0 (`fake-containers.js`, soak 20): `respawnAfterDeath({ keep })` empties the inventory, puts the kept stacks back at their slots and sets the held slot to 0, then sends the respawn, the position and window 0, but no `held_item_slot`. `changeDimension(dimension)` keeps the inventory and the held slot, and sends the respawn, the position, window 0, the health and the server's `held_item_slot`. Every `held_item_slot` from the client is recorded in `state.heldLog`. The fake login sends no `held_item_slot` (the real one does, from `currentItem`), so `bot.quickBarSlot` starts null there until the first equip.
 
 **Not modelled:** click modes 1 and 4–6, NBT and `getNBTShareTag`, per-stack stack sizes, containers other than window 0, the table and one chest (no double chest), item entities and pickups, neighbour updates, the reach check, combat, movement checks (the server trusts positions), TPS below 20 (the tick model's ticks are all 50 ms).
 
@@ -765,16 +765,17 @@ What different setups do:
   - **mineflayer's real digging plugin:** `bot.dig` by hand on stone rejects at once, with no packet and no hang.
   - **mineflayer-pathfinder:** `bestHarvestTool` picks the flint pickaxe, and a hand-only dig through stone costs `Infinity`.
   - `e2e-initbot.test.js` checks the install through `initBot`.
-- `respawn-effects.test.js`: mineflayer's real entities and digging plugins on a fake client, with the Forge rule. Also the held-slot line (soak 20): it is logged once, at window 0, with the hotbar, or after 2 s with the client's view.
+- `respawn-effects.test.js`: mineflayer's real entities and digging plugins on a fake client, with the Forge rule.
+  - Mining Fatigue IV makes dirt by hand 925,950 ms; the respawn packet drops it (and Slowness), with `entityEffectEnd` for each, and dirt is 750 ms again; Mining Fatigue I sent after the respawn is kept (2500 ms), and `remove_entity_effect` still ends it.
+  - `bot.dig` with the stale effect sends START and no STOP within 1 s; after the respawn it digs in about 750 ms with START and STOP.
+  - The log line, once per respawn with any effect, none without. All three fail on develop.
+  - The held-slot line (soak 20): logged once, at window 0, with the hotbar, or after 2 s with the client's view.
 - `respawn-held-slot-e2e.test.js` (soak 20, the fake server), through `initBot` and mineflayer's real `equip` and `placeBlock`:
   - with no slot selected yet, a respawn sends nothing;
   - cobblestone in slot 40 is placed;
   - a death's respawn puts the kept cobblestone back in slot 40, a stick in slot 36, and sets the server's held slot to 0. The client sends slot 4 again, the line shows the hotbar, `equip` sends nothing, and the place works;
   - a dimension change sends the same slot once and changes nothing.
-  - On develop's mineflayer the server holds slot 0 after the death, and the place fails, with the stack unchanged.
-  - Mining Fatigue IV makes dirt by hand 925,950 ms; the respawn packet drops it (and Slowness), with `entityEffectEnd` for each, and dirt is 750 ms again; Mining Fatigue I sent after the respawn is kept (2500 ms), and `remove_entity_effect` still ends it.
-  - `bot.dig` with the stale effect sends START and no STOP within 1 s; after the respawn it digs in about 750 ms with START and STOP.
-  - The log line, once per respawn with any effect, none without. All three fail on develop.
+  - On develop's mineflayer the place after the death fails, with the server holding slot 0 and the stack unchanged at 7 (the test's message says so).
 - `attack-counts.test.js`: only `bettercombat` payloads and `use_entity` attacks are counted, and every packet still goes out; the minute line only on a change; death and end always, zeros included; the end stops the timer; with the real wrapper (`bc_attack` off) one `bot.attack` is one `use_entity` packet and one vanilla call.
   - `e2e-initbot.test.js` sends `entity_effect` (Mining Fatigue IV) and `respawn` over the wire through `initBot`: the effects are empty and the line names them; one `bot.attack` counts one `use_entity`, and the quit prints the end line.
 - `stack-sizes.test.js` (soak 15, N1): the dump's sizes (dirt piles 256, dirt 128, sticks 256, the crude axe 1) reach an extended registry by name, id and array, and minecraft-data's shared entries keep 64; an unextended registry is refused; prismarine-windows' predictions of the soak 15 clicks (cases A, B, C) are the client's wrong ones with 64 and the server's with the dump; a stack-1 modded tool swaps instead of merging. `e2e-initbot.test.js` checks through `initBot` that `bot.registry` and the inventory's items carry the sizes (dirt piles 256, sticks 256, the crude axe 1).

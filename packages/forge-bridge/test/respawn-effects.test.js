@@ -168,4 +168,11 @@ test('forge-bridge logs the held slot sent again after a respawn, with the hotba
     assert.equal(logs.length, 2, 'a late window adds nothing');
     assert.deepEqual(report.heldSlot, { sent: 2 });
     assert.equal(hotbarList(undefined, 0).split(', ')[0], '36 empty (held)', 'no inventory: all empty');
+
+    // #703 review 3: a logger that throws in the 2 s timer is caught there.
+    const quiet = new EventEmitter();
+    quiet.inventory = { slots: [] };
+    attachRespawnEffectsLog(quiet, { log: () => { throw new Error('logger down'); } });
+    quiet.emit('respawnHeldSlotSent', 1);
+    assert.doesNotThrow(() => t.mock.timers.tick(HELD_SLOT_WINDOW_MS));
 });

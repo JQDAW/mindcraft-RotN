@@ -61,18 +61,21 @@ test('soak 20: after a death respawn the client sends its held slot again, so a 
     // 3. The death: Corpse Complex keeps the main hand (cobblestone x7 at slot 40); slot 36 holds an item the server
     // places nothing from (a stick for the spawn scroll lifescroll puts back at index 0). The new player holds slot 0.
     c.respawnAfterDeath({ keep: { 36: { id: I.stick, count: 1 }, 40: { id: I.cobble, count: 7 } } });
-    await until(() => lines.length === 1, 5000, 'the held-slot line');
     await settled();
-    assert.deepEqual(st.heldLog, [{ slot: 4, respawns: 1 }, { slot: 4, respawns: 2 }], 'slot 4 sent again after the respawn');
-    assert.equal(st.held, 4, 'the server holds the kept cobblestone');
-    assert.equal(lines[0], '[forge-bridge] respawn: held slot 4 (window slot 40) sent again (the new player holds slot 0 until told); hotbar '
-        + '36 stick x1, 37 empty, 38 empty, 39 empty, 40 cobblestone x7 (held), 41 empty, 42 empty, 43 empty, 44 empty');
-    assert.equal(bot.heldItem?.name, 'cobblestone');
+    assert.equal(bot.heldItem?.name, 'cobblestone', 'the client holds the kept cobblestone');
     await bot.equip(cobble(), 'hand');
-    assert.equal(st.heldLog.length, 2, 'equip sends nothing for the same slot (what soak 20 relied on)');
-    await place(7, 6);
+    // #703 review 2: soak 20's symptom itself, before anything else. On develop's mineflayer the server still holds
+    // slot 0 here, places nothing from the stick and answers no update, so this place fails with the count at 7.
+    const failed = await place(7, 6).then(() => null, (err) => err.message);
+    assert.equal(failed, null, `the place after the death failed (soak 20): ${failed}; the server holds slot ${st.held}, `
+        + `cobblestone ${c.count(I.cobble)} (7 before)`);
     assert.equal(bot.blockAt(new Vec3(7, 65, 6)).name, 'cobblestone', 'placed from the kept stack');
     assert.equal(c.count(I.cobble), 6);
+    assert.equal(st.held, 4, 'the server holds the kept cobblestone');
+    assert.deepEqual(st.heldLog, [{ slot: 4, respawns: 1 }, { slot: 4, respawns: 2 }], 'slot 4 sent again after the respawn, once; equip sent nothing (the same slot)');
+    await until(() => lines.length === 1, 5000, 'the held-slot line');
+    assert.equal(lines[0], '[forge-bridge] respawn: held slot 4 (window slot 40) sent again (the new player holds slot 0 until told); hotbar '
+        + '36 stick x1, 37 empty, 38 empty, 39 empty, 40 cobblestone x7 (held), 41 empty, 42 empty, 43 empty, 44 empty');
     assert.deepEqual(st.placed.map(p => p.target), [{ x: 6, y: 65, z: 6 }, { x: 7, y: 65, z: 6 }]);
 
     // 4. A dimension change (last: it unloads the world): the same player keeps its slot; the client's resend is the
