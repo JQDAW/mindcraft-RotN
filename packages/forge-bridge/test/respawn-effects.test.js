@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { attachDigTime, dumpDigSources } from '../src/dig-time.js';
-import { attachRespawnEffectsLog, effectList } from '../src/respawn-effects.js';
+import { attachRespawnEffectsLog, effectList, hotbarList, HELD_SLOT_WINDOW_MS } from '../src/respawn-effects.js';
 import * as rotnData from '../../rotn-data/index.js';
 
 const require = createRequire(import.meta.url);
@@ -131,6 +131,48 @@ test('forge-bridge logs the effects a respawn dropped, once per respawn, only wh
     effect(bot, 300, 1); // an id the registry does not name (REID)
     respawn(bot);
     assert.deepEqual(logs, ['respawn: dropped stale effects MiningFatigue:3 300:1 (effect:amplifier; the new player entity has none)']);
-    assert.deepEqual(report, { respawns: 1, dropped: 2 });
+    assert.deepEqual(report, { respawns: 1, dropped: 2, heldSlot: { sent: 0 } });
     assert.equal(effectList(bot.registry, [{ id: 2, amplifier: 1 }]), 'Slowness:1');
+});
+
+// Soak 20: patches/mineflayer (inventory.js) sends the held slot again on every respawn packet and emits
+// respawnHeldSlotSent; forge-bridge logs it with the hotbar once the respawn's window 0 has come, else after
+// HELD_SLOT_WINDOW_MS with the client's view (respawn-held-slot-e2e.test.js runs the whole path).
+test('forge-bridge logs the held slot sent again after a respawn, with the hotbar: at window 0, else after 2 s', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const bot = new EventEmitter();
+    const slots = Array(46).fill(null);
+    bot.inventory = { slots };
+    const logs = [];
+    const report = attachRespawnEffectsLog(bot, { log: (m) => logs.push(m) });
+    const head = 'respawn: held slot 4 (window slot 40) sent again (the new player holds slot 0 until told); hotbar ';
+    bot.emit('respawnHeldSlotSent', 4);
+    slots[36] = { name: 'lifescroll:spawnscroll', count: 1, metadata: 0 };
+    slots[40] = { name: 'dirt', count: 24, metadata: 0 };
+    slots[44] = { name: 'planks', count: 3, metadata: 2 };
+    assert.deepEqual(logs, [], 'not before the window');
+    bot.emit('setWindowItems:0');
+    bot.emit('setWindowItems:0');
+    t.mock.timers.tick(HELD_SLOT_WINDOW_MS);
+    assert.deepEqual(logs, [head + '36 lifescroll:spawnscroll x1, 37 empty, 38 empty, 39 empty, 40 dirt x24 (held), 41 empty, 42 empty, 43 empty, 44 planks:2 x3'], 'once, at the window');
+    assert.equal(bot.listenerCount('setWindowItems:0'), 0);
+
+    bot.emit('respawnHeldSlotSent', 0);
+    t.mock.timers.tick(HELD_SLOT_WINDOW_MS - 1);
+    assert.equal(logs.length, 1);
+    t.mock.timers.tick(1);
+    assert.equal(logs[1], 'respawn: held slot 0 (window slot 36) sent again (the new player holds slot 0 until told); hotbar '
+        + '36 lifescroll:spawnscroll x1 (held), 37 empty, 38 empty, 39 empty, 40 dirt x24, 41 empty, 42 empty, 43 empty, 44 planks:2 x3'
+        + ' (no window 0 from the server within 2 s: the client\'s view)');
+    bot.emit('setWindowItems:0');
+    assert.equal(logs.length, 2, 'a late window adds nothing');
+    assert.deepEqual(report.heldSlot, { sent: 2 });
+    assert.equal(hotbarList(undefined, 0).split(', ')[0], '36 empty (held)', 'no inventory: all empty');
+
+    // #703 review 3: a logger that throws in the 2 s timer is caught there.
+    const quiet = new EventEmitter();
+    quiet.inventory = { slots: [] };
+    attachRespawnEffectsLog(quiet, { log: () => { throw new Error('logger down'); } });
+    quiet.emit('respawnHeldSlotSent', 1);
+    assert.doesNotThrow(() => t.mock.timers.tick(HELD_SLOT_WINDOW_MS));
 });
