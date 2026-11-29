@@ -888,15 +888,15 @@
     "I12_deathsUnnamed": 0,
     "I11_usdPerHour": 0.01727,
     "I13_factsLines": 117,
-    "I13_misses": 77,
-    "I13_fields": 1238,
+    "I13_misses": 5,
+    "I13_fields": 1237,
     "I13_gate": "fail",
     "I14_claims": 12,
     "I14_wrong": 0,
     "I14_unverifiable": 8,
-    "I15_repeats": 1,
-    "I15_perHour": 0.5,
-    "I15_inMemory": 1,
+    "I15_repeats": 2,
+    "I15_perHour": 1,
+    "I15_inMemory": 2,
     "I15_planAfterDefer": 0
   }
 }

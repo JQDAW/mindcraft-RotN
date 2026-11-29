@@ -629,3 +629,74 @@ test('soak 19 (the committed journal): I13 0 misses (the !agenda reply, the rock
     assert.equal(r.I13.misses, 0);
     assert.deepEqual([r.I13.byField.agenda.unverifiable, r.I13.byField.collect.miss, r.I13.byField.collect.match], [4, 0, 135]);
 });
+
+const D20 = '2026-11-29';
+const L20 = (time, msg) => L(time, msg, D20);
+const F20 = (time, ...parts) => L20(time, `[memory] facts 999 chars: Facts from the game (computed now, not remembered): / ${parts.join(' / ')}`);
+const REL20 = L20('00:30:32', '[release] rotn-v0.1.26-665a00fe32f7');
+
+test('soak 20 (#701): a command\'s failure follows its [result] line (ok=false, not interrupted), else the output\'s words', () => {
+    const run = (time, args, result, ...out) => [
+        L20(time, `parsed command: { commandName: '!craftRecipe', args: [ ${args} ] }`),
+        ...(result ? [L20(time, `[result] cmd=!craftRecipe args=[x] ${result} where=- why=""`)] : []),
+        L20(time, `Agent executed: !craftRecipe and got: ${out[0]}`), ...out.slice(1).map(o => L20(time, o)),
+        L20(time, 'Saved memory to: ./bots/x/memory.json'),
+    ];
+    const lines = [
+        REL20,
+        ...run('00:38:09', "'cobblestone', 1", 'ok=false code=missing', 'Action output:', 'Cobblestone takes 4 rocks of one kind, and each kind makes its own cobblestone; you have 1 pyrotech_compat:rock_igneous:0. Collect more with !collectBlocks("pyrotech:rock", 8).'), // soak 20 973: no failure word
+        ...run('00:39:53', "'cobblestone', 1", 'ok=true code=ok', 'Action output:', 'Could not find a table nearby, so one was placed.'), // ok=true wins over the words
+        ...run('00:40:00', "'cobblestone', 1", 'ok=false code=interrupted', 'Action output:', 'Cobblestone takes 4 rocks of one kind.'), // the agent records no failure for an interrupt
+        ...run('00:40:07', "'stone_axe', 1", null, 'Action output:', 'You do not have the resources to craft stone_axe.'), // no [result] line: the words decide
+        ...run('00:40:10', "'stone_axe', 1", null, 'Action output:', 'Crafted it.'),
+    ];
+    assert.deepEqual(executedCommands(J(lines)).map(c => [c.args, c.failed]), [
+        ["'cobblestone', 1", true], ["'cobblestone', 1", false], ["'cobblestone', 1", false], ["'stone_axe', 1", true], ["'stone_axe', 1", false]]);
+    // A [result] line for another command (a scripted job's) does not decide this one's.
+    const other = [REL20, L20('00:41:00', "parsed command: { commandName: '!collectBlocks', args: [ 'log', 2 ] }"), L20('00:41:01', '[result] cmd=!craftRecipe args=["stick",1] ok=false code=missing where=- why="x"'),
+        L20('00:41:02', 'Agent executed: !collectBlocks and got: Action output:'), L20('00:41:02', 'Collected 2 log.')];
+    assert.deepEqual(executedCommands(J(other)).map(c => c.failed), [false]);
+    // The facts' failure line for the 00:38:09 refusal is then a match (soak 20: 67 such misses before).
+    const fl = F20('00:38:10', 'Recent failures (newest first):', '!craftRecipe("cobblestone", 1): Cobblestone takes 4 rocks of one kind, and each kind ... (just now at 36, 85, -77, here)');
+    assert.deepEqual(memoryFactsCheck(J([...lines.slice(0, 9), fl]), []).byField.failure, { match: 1, miss: 0, unverifiable: 0, trivial: 0 });
+});
+
+test('soak 20 (#701): after agenda done, the standing goal\'s "step X started" keeps the agenda done (with X open); its scripted job is no step', () => {
+    const lines = [
+        REL20,
+        F20('01:54:12', 'Agenda: done (before night it still keeps the shelter blocks), step weapon (hold a weapon for the night); done: rocks, sticks'), // 2958
+        F20('01:57:37', 'Agenda: done (before night it still keeps the shelter blocks), all steps done; done: rocks, sticks'), // 3377
+        F20('01:57:44', 'Agenda: active, step shelter_blocks (keep 14 blocks for the night\'s shelter and its repairs); done: rocks'), // control: the agenda is done
+    ];
+    const chat = chatOf(lines, [
+        SV('00:39:47', 'agenda step cobblestone done'), SV('00:39:47', 'agenda done'),
+        SV('01:51:07', 'agenda standing goal started (day 2)'),
+        SV('01:53:15', 'agenda step weapon started: hold a weapon for the night'),
+        SV('01:57:38', 'agenda step shelter_blocks: the scripted job (run 1 of 2 today)'),
+    ]);
+    const r = memoryFactsCheck(J(lines), chat);
+    assert.deepEqual(r.byField.agenda, { match: 2, miss: 1, unverifiable: 0, trivial: 0 });
+    assert.deepEqual(r.missesFirst.map(m => [m.t, m.said]), [['01:57:44', 'shelter_blocks']]);
+});
+
+test('soak 20 (#701): a later job\'s count before it takes off the cobble crafts between the facts line and the job\'s start', () => {
+    const craft = (time, item, have) => [L20(time, `Cobblestone from your rocks: 1 ${item} (4 pyrotech_compat:rock_igneous:7 each).`),
+        L20(time, `Successfully crafted ${item} from your pyrotech_compat:rock_igneous:7 rocks, you now have ${have} ${item}.`)];
+    const sb = (time, n) => F20(time, `Reserves: shelter blocks ${n} of 14 (stone or cobble; ${14 - n} short; counted now, new crafts included), dirt 59; food held 18.9 points, a night needs 0 more than your bar`);
+    const lines = [REL20, sb('01:13:54', 12), ...craft('01:14:00', 'undergroundbiomes:igneous_cobble:7', 1), sb('01:14:03', 13)]; // soak 20 2350, 2364
+    const job = [SV('01:14:20', 'agenda step shelter_blocks: the scripted job (run 1 of 2 today)'), SV('01:14:21', 'agenda step shelter_blocks: the scripted job ended: +0 shelter blocks (13 of 14; stopped); stopped early: not counted')];
+    const r = memoryFactsCheck(J(lines), chatOf(lines, job));
+    assert.deepEqual(r.byField['shelter blocks'], { match: 2, miss: 0, unverifiable: 0, trivial: 0 });
+    // A craft of unknown gain between: that job's count before it is no evidence (unverifiable, not a miss).
+    const unknown = [REL20, sb('01:13:54', 12), L20('01:14:00', "parsed command: { commandName: '!craftRecipe', args: [ 'cobblestone', 1 ] }"),
+        L20('01:14:00', 'Agent executed: !craftRecipe and got: Action output is very long (517 chars) and has been shortened.')];
+    assert.deepEqual(memoryFactsCheck(J(unknown), chatOf(unknown, job)).byField['shelter blocks'], { match: 0, miss: 0, unverifiable: 1, trivial: 0 });
+});
+
+test('soak 20 (the committed journal): I13 failure 0, agenda 0, shelter blocks only the 5 post-respawn dirt-count misses', () => {
+    const E20 = path.join(ROOT, 'test/evidence/g4/g4soak-20-20261128');
+    const r = soakInvariants(fs.readFileSync(path.join(E20, 'driver.log'), 'utf8'), { serverText: fs.readFileSync(path.join(E20, 'server.log'), 'utf8') });
+    assert.equal(r.I13.misses, 5);
+    assert.deepEqual([r.I13.byField.failure.miss, r.I13.byField.agenda.miss, r.I13.byField['shelter blocks'].miss], [0, 0, 5]);
+    assert.deepEqual(r.I13.missesFirst.map(m => [m.line, m.said]), [[2783, 0], [2804, 0], [2873, 0], [2979, 0], [2995, 0]]);
+});

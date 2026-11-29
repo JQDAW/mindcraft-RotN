@@ -6,8 +6,8 @@
 //       field, against the code's own state lines within `windowS` (either side): the agenda step (soak 17: the state at
 //       the facts line's time, the latest source at or before it within `bracketMin` plus any within `agendaAfterS`
 //       after it: the self-prompt goal `RotN agenda, step N of M (<id>)`, `!agenda` replies (also `done (…), step X`),
-//       the server's `agenda step <id> started`, `agenda done` / `agenda standing goal started`, and a scripted-job line
-//       while the agenda is active; a numbered step named after its `step X done` line or in the line's own done list,
+//       the server's `agenda step <id> started` (soak 20: after `agenda done` it is a standing-goal step, which stands for
+//       `done` too), `agenda done` / `agenda standing goal started`, and a scripted-job line while the agenda is active; a numbered step named after its `step X done` line or in the line's own done list,
 //       and `active, all steps done` with steps not done, are misses; soak 18 (B1): a source in the facts line's own
 //       second that disagrees makes the field unverifiable, as the logs cannot order the two), the
 //       deaths (`[death] died at X; waiting for the respawn` lines so far, the last one's cell), the last shelter
@@ -16,11 +16,12 @@
 //       shows the hands, `[pickaxe] made`, `[tool] … broke`, unknown after a death), the food held (`[night] food for the
 //       night: … held H points`, and the standing goal's `you hold H` within `goalS` unless an inventory change lands
 //       between), the shelter blocks (the server's `shelter_blocks: the scripted job ended: +G … (N of 14`: N once it
-//       ended, N - G before it; the standing goal's `you have N` as above; soak 18 (B2): the last job's end count plus
+//       ended, N - G before it, less the cobble crafts between the facts line and its start (soak 20); the standing goal's `you have N` as above; soak 18 (B2): the last job's end count plus
 //       each cobble craft after it, `Cobblestone from your rocks: N <item>` confirmed by `Successfully crafted <item>`, or
 //       a craft's `you now have N` less the last count of that item, until a night, a death, a craft of unknown gain or
 //       a shortened output of a command that collects or crafts, which may hide a craft),
-//       each failure (a command with those args that ran and failed around `<n> min ago`; #675's merged `!cmd(args) xN:`
+//       each failure (a command with those args that ran and failed around `<n> min ago`; failed = its `[result]` line's
+//       ok=false, not interrupted (soak 20), else the output's words; #675's merged `!cmd(args) xN:`
 //       needs exactly N such failures with the full args, each within failureHoldMin of the next) and each collect (`Collected N <item>` around its time; soak 18
 //       (B3): with none, a scripted job's run or a collecting or crafting command's shortened output in that time
 //       leaves it unverifiable; a job with no end line ends at the next job's start or after bracketMin). A
@@ -91,6 +92,9 @@ const MAKES_ITEMS = /^!(?:collectBlocks|craftRecipe|smeltItem)$/;
 const PARSED_ONE = /^parsed command: \{ commandName: '(![A-Za-z]+)', args: \[(.*)\] \}$/;
 const PARSED_OPEN = /^parsed command: \{$/;
 const EXECUTED = /^Agent executed: (![A-Za-z]+) and got:\s?(.*)$/;
+// Round 17 K (results.js resultLine): a command's structured result, logged before its `Agent executed` line. The agent
+// records a failure from it (commands/index.js: ok=false and not interrupted), not from the output's words.
+const RESULT_LINE = /^\[result\] cmd=(![A-Za-z]+) args=.* ok=(true|false) code=(\S+)/;
 const COLLECTED = /^Collected (\d+) (\S+?)(?:[ ,.(]|$)/;
 // Soak 19 (#690, misses 2-5): a cobblestone collect's rock route ends with its count as this line, not `Collected N
 // cobblestone`; `(instead of X)` when the collect asked for a stone X (the facts then say `got N X`).
@@ -235,7 +239,10 @@ function stateOf(lines, chat) {
     for (const c of chat) {
         let m;
         if (/^agenda (?:done|standing goal started\b)/.test(c.msg)) { doneNow = true; agendaDone.push({ t: c.t }); continue; }
-        if ((m = /^agenda step ([a-z_]+) started\b/.exec(c.msg))) { doneNow = false; stepStarted.push({ t: c.t, id: m[1] }); continue; }
+        // Soak 20 (#701, 01:53:15): after `agenda done` (or the standing goal's start) a `step X started` line is one of the
+        // standing goal's before-night steps (weapon, food, shelter blocks): the agenda stays done, with that step open
+        // (`Agenda: done (…), step X (…)`, soak 17 A4), so the line stands for both.
+        if ((m = /^agenda step ([a-z_]+) started\b/.exec(c.msg))) { stepStarted.push({ t: c.t, id: m[1], ...(doneNow ? { standing: true } : {}) }); continue; }
         // B3: every scripted job's run (its collects log no `Collected` line in the journal).
         if ((m = /^agenda step ([a-z_]+): the scripted job ended\b/.exec(c.msg))) { const j = [...jobs].reverse().find(x => x.id === m[1] && x.end === Infinity); if (j) j.end = c.t; }
         if ((m = /^agenda step ([a-z_]+): the scripted job \(run/.exec(c.msg))) {
@@ -254,15 +261,22 @@ function stateOf(lines, chat) {
     return { pos, goals, agendaReplies, deaths, shelters, picks, food, inventories, nowHave, collected, stepDone, stepStarted, agendaDone, shelterBlocks, nights, commands, standing, inFlight, pickTimeline, cobbleCrafts, shortened, jobs };
 }
 
-/** Executed commands: [{t, n, cmd: '!name', args: 'normalized', key, output, failed}]. */
+/**
+ * Executed commands: [{t, n, cmd: '!name', args: 'normalized', key, output, failed}]. `failed` follows the command's
+ * `[result]` line when it has one (soak 20, #701: `Cobblestone takes 4 rocks of one kind, …` has no failure word, but its
+ * result is ok=false), else `looksFailed(output)` (releases before round 17 K, and commands with no structured result).
+ */
 export function executedCommands(lines) {
     const out = [];
     let pending = null; // the last parsed command
+    let result = null; // the last `[result]` line since it
     for (let i = 0; i < lines.length; i++) {
         const l = lines[i];
         let m;
-        if ((m = PARSED_ONE.exec(l.msg))) { pending = { cmd: m[1], args: m[2] }; continue; }
+        if ((m = PARSED_ONE.exec(l.msg))) { pending = { cmd: m[1], args: m[2] }; result = null; continue; }
+        if ((m = RESULT_LINE.exec(l.msg))) { result = { cmd: m[1], ok: m[2] === 'true', code: m[3] }; continue; }
         if (PARSED_OPEN.test(l.msg)) {
+            result = null;
             let name = null, args = '';
             for (let j = i + 1; j < lines.length && j <= i + 50; j++) {
                 const n = /commandName: '(![A-Za-z]+)'/.exec(lines[j].msg); if (n) name = n[1];
@@ -282,8 +296,9 @@ export function executedCommands(lines) {
         for (let j = i + 1; j < lines.length && lines[j].t - lines[j - 1].t <= 2000 && !NOT_OUTPUT.test(lines[j].msg); j++) outLines.push(lines[j].msg);
         const output = outLines.join('\n').trim();
         const args = pending && pending.cmd === m[1] ? pending.args.replace(/\s+/g, ' ').trim() : '';
-        out.push({ t: l.t, n: l.n, cmd: m[1], args, key: `${m[1]}(${args})`, output, failed: looksFailed(output) });
-        pending = null;
+        const failed = result && result.cmd === m[1] ? !result.ok && result.code !== 'interrupted' : looksFailed(output);
+        out.push({ t: l.t, n: l.n, cmd: m[1], args, key: `${m[1]}(${args})`, output, failed });
+        pending = null; result = null;
     }
     return out;
 }
@@ -346,13 +361,14 @@ export function memoryFactsCheck(lines, chat = []) {
             const all = [
                 ...st.goals.map(g => ({ t: g.t, id: g.done ? 'done' : g.id })),
                 ...st.agendaReplies.map(a => ({ t: a.t, id: a.step ?? 'done', reply: true })),
-                ...st.stepStarted.map(s => ({ t: s.t, id: s.id })),
+                ...st.stepStarted.map(s => ({ t: s.t, id: s.id, ...(s.standing ? { also: 'done' } : {}) })),
                 ...st.agendaDone.map(d => ({ t: d.t, id: 'done' })),
             ].sort((a, b) => a.t - b.t);
             const last = before(all, t);
+            const ids = (x) => (x.also ? [x.id, x.also] : [x.id]);
             const src = [
-                ...(last && t - last.t <= MEMORY_CHECKS.bracketMin * 60_000 ? [last.id] : []),
-                ...all.filter(x => x.t > t && x.t - t <= MEMORY_CHECKS.agendaAfterS * 1000).map(x => x.id),
+                ...(last && t - last.t <= MEMORY_CHECKS.bracketMin * 60_000 ? ids(last) : []),
+                ...all.filter(x => x.t > t && x.t - t <= MEMORY_CHECKS.agendaAfterS * 1000).flatMap(ids),
             ];
             // #661 review 1: `active, all steps done` (no step set yet: soak 17 17:17:05, `done: none`) claims every step
             // done. Its own done list is the test: wrong when the list is `none` or names, untruncated, fewer than all.
@@ -442,7 +458,12 @@ export function memoryFactsCheck(lines, chat = []) {
                 for (const x of near(st.shelterBlocks, t, W)) {
                     // B2: a cobble craft after the job's end and before this line makes its count stale (soak 18 21:36:09).
                     if (x.t <= t) { if (!st.cobbleCrafts.some(c => c.t > x.t && c.n < l.n)) src3.push(x.count); }
-                    else if (x.start >= t) src3.push(x.count - x.gain);
+                    else if (x.start >= t) {
+                        // Soak 20 (#701, 01:12:49 and 01:13:54): a cobble craft between this line and the later job's start
+                        // is in the job's count before it: take it off (a craft of unknown gain makes that count no evidence).
+                        const between = st.cobbleCrafts.filter(c => c.n > l.n && c.t < x.start);
+                        if (between.every(c => c.gain != null)) src3.push(x.count - x.gain - between.reduce((a, c) => a + c.gain, 0));
+                    }
                     else src3.push(x.count, x.count - x.gain);
                 }
                 src3.push(...goals.map(g => g.blocks));
