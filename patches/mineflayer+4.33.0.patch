@@ -165,7 +165,7 @@ index 666b0b3..71b7baa 100644
      const entity = fetchEntity(packet.entityId)
      if (!entity.attributes) entity.attributes = {}
 diff --git a/node_modules/mineflayer/lib/plugins/inventory.js b/node_modules/mineflayer/lib/plugins/inventory.js
-index 70db312..1458b21 100644
+index 70db312..cf7a1bc 100644
 --- a/node_modules/mineflayer/lib/plugins/inventory.js
 +++ b/node_modules/mineflayer/lib/plugins/inventory.js
 @@ -1,12 +1,13 @@
@@ -304,6 +304,24 @@ index 70db312..1458b21 100644
      const window = bot.currentWindow || bot.inventory
  
      assert.ok(mode >= 0 && mode <= 4)
+@@ -672,6 +739,17 @@
+     bot.setQuickBarSlot(packet.slot)
+   })
+ 
++  // mindcraft-rotn (soak 20): a death's respawn (Forge 14.23.5.2860 PlayerList.recreatePlayerEntity) gives the
++  // player a new inventory, whose held slot is 0, and sends no held_item_slot; Corpse Complex puts the kept main
++  // hand back at its old index. quickBarSlot stayed, and setQuickBarSlot sends nothing for the same slot, so every
++  // use went out with the server's slot 0. Sent again on every respawn packet (a dimension change keeps the slot:
++  // the same value); respawnHeldSlotSent says so.
++  bot._client.on('respawn', () => {
++    if (bot.quickBarSlot == null) return
++    bot._client.write('held_item_slot', { slotId: bot.quickBarSlot })
++    bot.emit('respawnHeldSlotSent', bot.quickBarSlot)
++  })
++
+   function prepareWindow (window) {
+     if (!windowItems || window.id !== windowItems.windowId) {
+       // don't emit windowOpen until we have the slot data
 diff --git a/node_modules/mineflayer/lib/plugins/place_block.js b/node_modules/mineflayer/lib/plugins/place_block.js
 index fdaec6b..3a93b70 100644
 --- a/node_modules/mineflayer/lib/plugins/place_block.js

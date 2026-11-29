@@ -194,6 +194,39 @@ export function forageTargets(bot, { bases = [], radius = FORAGE.radius, count =
     return out;
 }
 
+/**
+ * Round 17 K2 (soak 17 dl17:2786: "there's a brown mushroom right here", and !forage said only "No ripe wild food"):
+ * the forage blocks within `radius` that were not taken, for !forage's miss line: " Seen, not taken: 4
+ * rustic:wildberry_bush not ripe; 1 brown_mushroom (forage never takes mushrooms); 2 ripe ones tried a moment ago
+ * or near a player's things." '' when none. Reads only (findBlocks, blockAt, rotn-data).
+ */
+export function forageSeenText(bot, { radius = FORAGE.radius } = {}) {
+    const here = bot?.entity?.position;
+    if (!here || typeof bot.findBlocks !== 'function') return '';
+    let found = [];
+    try {
+        // A matcher of names and metadata only: findBlocks tests position-less palette blocks first.
+        found = bot.findBlocks({ maxDistance: radius, count: 64, matching: (b) => !!b && mayForage(b.name) && !!forageInfo(b) }) ?? [];
+    } catch { found = []; }
+    const unripe = new Map(), mushrooms = new Map();
+    let other = 0;
+    for (const p of found) {
+        const block = bot.blockAt?.(p);
+        const info = forageInfo(block);
+        if (!info) continue;
+        const name = info.block ?? block.name;
+        if (info.kind === 'mushroom') mushrooms.set(name, (mushrooms.get(name) ?? 0) + 1);
+        else if (!info.ready) unripe.set(name, (unripe.get(name) ?? 0) + 1);
+        else if (usable(info)) other++; // ripe, but tried a moment ago (markTried) or maybe a player's
+    }
+    const parts = [
+        ...[...unripe].map(([n, k]) => `${k} ${n} not ripe`),
+        ...[...mushrooms].map(([n, k]) => `${k} ${n} (forage never takes mushrooms)`),
+        ...(other ? [`${other} ripe ${other === 1 ? 'one' : 'ones'} tried a moment ago or near a player's things`] : []),
+    ];
+    return parts.length ? ` Seen, not taken: ${parts.slice(0, 4).join('; ')}.` : '';
+}
+
 /** The nearest one (forageTargets), or null. */
 export const forageTarget = (bot, opts = {}) => forageTargets(bot, { ...opts, count: 1 })[0] ?? null;
 

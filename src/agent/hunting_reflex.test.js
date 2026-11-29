@@ -14,6 +14,14 @@ import { NIGHT_START, NightClock } from './library/night.js';
 import { HUNT } from './library/hunting.js';
 import { ATTACK_PROGRESS, isUnreachable, markUnreachable, KILL_DROPS, pickupKillDrops, killDropsText } from './library/skills.js';
 
+// Round 17 K2: a refusal of !attack's canRun is the command's reply (nothing runs), not a line in bot.output; the
+// assertions below read the output, so a reply not already in it is added there.
+async function execCmd(agent, ...args) {
+    const r = await executeCommand(agent, ...args);
+    if (typeof r === 'string' && agent?.bot && !String(agent.bot.output ?? '').includes(r)) agent.bot.output = `${agent.bot.output ?? ''}${r}\n`;
+    return r;
+}
+
 const reg = minecraftData('1.12.2');
 __setRegistryForTest(reg);
 const flush = () => new Promise(r => setImmediate(r));
@@ -195,7 +203,7 @@ test('#448, soak 16 (F5): a bull is no reason unless the weapon\'s sweep reaches
     const cmd = huntAgent({ animals: [cow(1, 4), cow(2, 7)] });
     cmd.bot.pvp = { attack: () => assert.fail('never attacked'), stop() {} };
     cmd.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: cmd.bot.output, interrupted: false }));
-    await executeCommand(cmd, '!attack("animania:cow_holstein")');
+    await execCmd(cmd, '!attack("animania:cow_holstein")');
     assert.match(cmd.bot.output, /Not attacking animania:cow_holstein: in a herd: another animania:cow_holstein within 16 blocks, and its kind calls the herd when one is hurt\. Find a lone one, away from others of its breed \(with a sword, also away from bulls\)\./);
 });
 
@@ -209,7 +217,7 @@ test('#453 review 2 and 3: the model never !attacks a never-fight animal, hurt o
         agent.bot.equip = () => Promise.resolve();
         setup(agent);
         agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }));
-        await executeCommand(agent, cmd, context);
+        await execCmd(agent, cmd, context);
         return { out: agent.bot.output, hit };
     };
     const hurtNow = (agent) => { agent.bot.lastDamageTime = Date.now(); agent.bot.lastDamageTaken = 5; };
@@ -273,13 +281,13 @@ test('G4 #5: !attack refuses an animal that may belong to a player, and takes a 
     agent.bot.pvp = { attack: (e) => { attacked.push(e.id); delete agent.bot.entities[e.id]; }, stop() {} };
     agent.bot.equip = () => Promise.resolve();
     agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }));
-    await executeCommand(agent, '!attack("animania:cow_holstein")');
+    await execCmd(agent, '!attack("animania:cow_holstein")');
     assert.deepEqual(attacked, [2], 'the wild one, not the named one');
     // Only owned ones: refused, with why.
     const only = huntAgent({ animals: [cow(1, 3, { vehicle: { id: 5 } })] });
     only.bot.pvp = { attack: () => assert.fail('never attacked'), stop() {} };
     only.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: only.bot.output, interrupted: false }));
-    await executeCommand(only, '!attack("animania:cow_holstein")');
+    await execCmd(only, '!attack("animania:cow_holstein")');
     assert.match(only.bot.output, /Not attacking animania:cow_holstein: it may belong to a player \(it is on a leash\)\. Find a wild one away from fences, farms and houses\./);
 });
 
@@ -294,7 +302,7 @@ test('soak 2: at food 4 or lower no hunt, by the reflex or by !attack on an anim
     const weak = huntAgent({ food: 4, animals: [cow(1, 3)] });
     weak.bot.pvp = { attack: () => assert.fail('never attacked'), stop() {} };
     weak.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: weak.bot.output, interrupted: false }));
-    await executeCommand(weak, '!attack("animania:cow_holstein")');
+    await execCmd(weak, '!attack("animania:cow_holstein")');
     assert.match(weak.bot.output, /Not hunting animania:cow_holstein: your food is 4, and at 4 or lower you are too weak to hurt it \(weakness\)\. Eat anything you hold, or !forage nearby; food 0 kills you at once on this pack\./);
     // A zombie is not an animal: !attack still fights it.
     const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5), height: 1.9, metadata: { 7: 20 } };
@@ -303,7 +311,7 @@ test('soak 2: at food 4 or lower no hunt, by the reflex or by !attack on an anim
     fight.bot.pvp = { attack: (e) => { hit.push(e.name); delete fight.bot.entities[e.id]; }, stop() {} };
     fight.bot.equip = () => Promise.resolve();
     fight.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: fight.bot.output, interrupted: false }));
-    await executeCommand(fight, '!attack("zombie")');
+    await execCmd(fight, '!attack("zombie")');
     assert.doesNotMatch(fight.bot.output, /Not hunting/);
 });
 
@@ -314,7 +322,7 @@ test('soak 2: below food 8 the model\'s !moveAway and searches go 32 blocks at m
     const run = async (food, cmd) => {
         const agent = huntAgent({ food, animals: [far] });
         agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }), () => ({ message: agent.bot.output, interrupted: false }));
-        await executeCommand(agent, cmd);
+        await execCmd(agent, cmd);
         return agent.bot.output;
     };
     // Soak 14 (F1): an animal of the kind asked in sight lifts the cap (that walk is the food); a kind not in sight is capped.
@@ -334,7 +342,7 @@ test('#432 nit: below food 8, !goToCoordinates and !goToPlayer walk 32 blocks at
         const agent = huntAgent({ food, blocks: { '40,64,0': 'dirt' } });
         setup(agent);
         agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }), () => ({ message: agent.bot.output, interrupted: false }));
-        await executeCommand(agent, cmd);
+        await execCmd(agent, cmd);
         return agent.bot.output;
     };
     assert.match(await run(7, '!goToCoordinates(100.5, 64, 0.5, 2)'), /Walking 32 blocks at most toward 100\.5, 64, 0\.5 at food 7, not 100: walking costs hunger, and food 0 kills you at once on this pack\. Eat or !forage first\./);
@@ -358,7 +366,7 @@ test('#443 review 1: a task giver\'s typed command is never capped while hungry;
         const agent = huntAgent({ food: 7, animals: [cow(1, 40)], blocks: { '40,64,0': 'dirt' } });
         agent.bot.players = { JQDAW: { username: 'JQDAW', entity: { id: 5, type: 'player', username: 'JQDAW', position: new Vec3(60.5, 64, 0.5), height: 1.8 } } };
         agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }), () => ({ message: agent.bot.output, interrupted: false }));
-        await executeCommand(agent, cmd, context);
+        await execCmd(agent, cmd, context);
         return agent.bot.output;
     };
     for (const cmd of ['!goToCoordinates(100.5, 64, 0.5, 2)', '!goToPlayer("JQDAW", 3)', '!collectBlocks("dirt", 1)', '!moveAway(64)',
@@ -416,7 +424,7 @@ test('#422 review 2: !attack checks ownership for any target that is not a hosti
     const agent = huntAgent({ animals: [placeholder] });
     agent.bot.pvp = { attack: () => assert.fail('never attacked'), stop() {} };
     agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }));
-    await executeCommand(agent, '!attack("animania:entity_7")');
+    await execCmd(agent, '!attack("animania:entity_7")');
     assert.match(agent.bot.output, /Not attacking animania:entity_7: it may belong to a player \(it has a name tag\)/);
     // A hostile mob is attacked as before (no ownership check).
     const z = huntAgent({ animals: [{ id: 2, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5), metadata: {} }] });
@@ -425,7 +433,7 @@ test('#422 review 2: !attack checks ownership for any target that is not a hosti
     z.bot.equip = () => Promise.resolve();
     z.bot.modes.pause = () => {};
     z.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: z.bot.output, interrupted: false }));
-    await executeCommand(z, '!attack("zombie")');
+    await execCmd(z, '!attack("zombie")');
     assert.equal(hit, 1);
 });
 
@@ -468,7 +476,7 @@ test('#500 follow-up 2: the model\'s !attack on a food animal with no weapon is 
         agent.bot.pvp = { attack: (e) => { hit.push(e.id); delete agent.bot.entities[e.id]; }, stop() {} };
         agent.bot.equip = () => Promise.resolve();
         agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }));
-        await executeCommand(agent, '!attack("animania:cow_holstein")', context);
+        await execCmd(agent, '!attack("animania:cow_holstein")', context);
         return { out: agent.bot.output, hit };
     };
     let r = await run([cow(1, 3)]);
@@ -495,7 +503,7 @@ test('#501 decision: unarmed, !attack on a food animal that just hurt the bot is
         agent.bot.pvp = { attack: (e) => { hit.push(e.id); delete agent.bot.entities[e.id]; }, stop() {} };
         agent.bot.equip = () => Promise.resolve();
         agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }));
-        await executeCommand(agent, '!attack("animania:cow_holstein")', context);
+        await execCmd(agent, '!attack("animania:cow_holstein")', context);
         return { out: agent.bot.output, hit };
     };
     let r = await run();
@@ -521,11 +529,11 @@ test('soak 5: an !attack chase with no progress gives up after stallMs and leave
     agent.bot.pvp = { attack() {}, stop() { stops++; } }; // it never gets there
     agent.bot.equip = () => Promise.resolve();
     agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }));
-    await executeCommand(agent, '!attack("animania:sow_old_spot")');
+    await execCmd(agent, '!attack("animania:sow_old_spot")');
     assert.equal(stops, 1);
     assert.match(agent.bot.output, /Could not reach the animania:sow_old_spot at 10, 64, 0: no closer and no hit for 0\.3 s; leaving it alone for 5 min\. Try another one, or !forage\./);
     agent.bot.output = '';
-    await executeCommand(agent, '!attack("animania:sow_old_spot")');
+    await execCmd(agent, '!attack("animania:sow_old_spot")');
     assert.match(agent.bot.output, /Not attacking animania:sow_old_spot: the ones it could not reach in the last 5 min are left alone\. Try another one, another place, or !forage\./);
     // A chase that closes in (a block per tick) is not stopped; it ends when the animal dies.
     const pig = { id: 6, name: 'animania:sow_old_spot', type: 'mob', position: new Vec3(12.5, 64, 0.5), height: 1, metadata: { 7: 10 } };
@@ -536,7 +544,7 @@ test('soak 5: an !attack chase with no progress gives up after stallMs and leave
     const timer = setInterval(() => { ticks++; pig.position = pig.position.offset(-1, 0, 0); if (ticks === 10) delete near.bot.entities[6]; }, 50);
     t.after(() => clearInterval(timer));
     near.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: near.bot.output, interrupted: false }));
-    await executeCommand(near, '!attack("animania:sow_old_spot")');
+    await execCmd(near, '!attack("animania:sow_old_spot")');
     clearInterval(timer);
     assert.match(near.bot.output, /Successfully killed animania:sow_old_spot\./);
 });
@@ -700,7 +708,7 @@ test('soak 12 (E): !attack waits for the kill\'s drop where the animal died, pic
         setTimeout(() => { agent.bot.entities[50] = { id: 50, name: 'item', type: 'object', position: new Vec3(2.5, 64, 0.5) }; }, 150);
     }, 30); }, stop() {} };
     agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }));
-    await executeCommand(agent, '!attack("animania:ewe_dorset")');
+    await execCmd(agent, '!attack("animania:ewe_dorset")');
     assert.match(agent.bot.output, /Successfully killed animania:ewe_dorset\./);
     assert.match(agent.bot.output, /Its drop: picked up 2 animania:raw_prime_mutton\./);
     assert.doesNotMatch(agent.bot.output, /Picked up 0 items/);
@@ -719,7 +727,7 @@ test('soak 13 C1: !searchForEntity finds Animania adults by generic kind, says w
     const search = async (agent, cmd, context) => {
         agent.bot.output = '';
         agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }), () => ({ message: agent.bot.output, interrupted: false }));
-        await executeCommand(agent, cmd, context);
+        await execCmd(agent, cmd, context);
         return agent.bot.output;
     };
     // The generic kinds and the hunt's food adults agree.
@@ -790,7 +798,7 @@ test('#601 review: a zombie or villager search is not counted and gets no animal
     const search = async (agent, cmd) => {
         agent.bot.output = '';
         agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }), () => ({ message: agent.bot.output, interrupted: false }));
-        await executeCommand(agent, cmd);
+        await execCmd(agent, cmd);
         return agent.bot.output;
     };
     for (const k of ['cow', 'Pig', 'chicken', 'rabbit', 'animania:bull_holstein', 'horse']) assert.equal(isAnimalKind(k), true, k);
@@ -843,7 +851,7 @@ test('soak 14 (F1): !consume of an item that is no food on this pack says so at 
     let consumed = 0;
     Object.assign(agent.bot, { equip: () => Promise.resolve(), consume: () => { consumed++; return Promise.resolve(); } });
     agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }));
-    await executeCommand(agent, '!consume("wheat")');
+    await execCmd(agent, '!consume("wheat")');
     assert.match(agent.bot.output, /wheat is not food on this pack: nothing to eat\. 3 wheat make bread at a crafting table\./);
     assert.equal(consumed, 0);
 });
@@ -879,7 +887,7 @@ test('#612 review 8: !consume refuses a water bucket at once; an item rotn-data 
         const agent = huntAgent({ food: 6, items: [item], armed: false });
         Object.assign(agent.bot, { equip: () => Promise.resolve(), consume });
         agent.actions.runAction = (label, fn) => Promise.resolve(fn()).then(() => ({ message: agent.bot.output, interrupted: false }));
-        await executeCommand(agent, `!consume("${item.name}")`);
+        await execCmd(agent, `!consume("${item.name}")`);
         return agent.bot.output;
     };
     let tried = 0;

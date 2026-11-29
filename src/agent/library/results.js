@@ -19,6 +19,8 @@ export function fail(bot, code, why, where = null, owner = null) {
     if (why) bot.output = (bot.output ?? '') + why + '\n';
     bot.rotnFails = (bot.rotnFails ?? 0) + 1;
     bot.rotnFail = { code, why: why ?? null, where: cellText(where), owner };
+    // K1 review round 2, nit 3: the last 32 fail() calls. A call that made more than 31 fail() calls after its own tagged
+    // one would lose it (its result then reads 'failed' with the last line); no skill fails that often in one call.
     const log = (bot.rotnFailLog ??= []);
     log.push({ n: bot.rotnFails, ...bot.rotnFail });
     if (log.length > 32) log.splice(0, log.length - 32);
