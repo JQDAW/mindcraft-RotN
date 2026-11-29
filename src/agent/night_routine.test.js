@@ -4751,3 +4751,22 @@ test('soak 20 (S20a, #706 review 2): a build whose held stack the server places 
     assert.equal(pits, 0, 'no hole');
     assert.ok(agent.chat.some(l => l.includes(`trying a shelter again (${EXPOSED_RETRIES} of ${EXPOSED_RETRIES})`)), agent.chat.join('\n'));
 });
+
+// #706 round 2 nit 3: a refused build with a stuck cell (a hole's roof) said "…left for the night; another next", then
+// "no other site or hole for now": no "another next" when the server placed nothing from the stack.
+test('#706 round 2 nit 3: serverRefused with a stuck cell: the stuck line has no "another next"; without serverRefused it has', async (t) => {
+    quiet(t);
+    const run1 = async (extra) => {
+        const agent = fakeAgent({ t: NIGHT });
+        const o = ops();
+        o.buildShelter = () => Promise.resolve({ closed: false, feet: SITE, placed: 0, line: 'not closed', stuck: [SITE.offset(0, 2, 0)], ...extra });
+        o.digPit = () => Promise.resolve(null);
+        nightTick(agent, { now: RETRY_MS + 1, ops: o });
+        await settle(agent);
+        return agent.chat;
+    };
+    const refused = await run1({ serverRefused: 'the server placed nothing from the dirt in slot 37 (…)' });
+    assert.ok(refused.includes('[night] the block at 0, 66, 0 does not stay: that site is left for the night'), refused.join('\n'));
+    const usual = await run1({});
+    assert.ok(usual.includes('[night] the block at 0, 66, 0 does not stay: that site is left for the night; another next'), usual.join('\n'));
+});

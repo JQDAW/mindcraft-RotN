@@ -1793,7 +1793,8 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                 const P = pit ? n.pitProgress?.P : null;
                 // #586 review 1: and no resume of it (digPit resumes while progress.P is set), as pit.js's timeout does.
                 if (P) { (n.pitProgress.bad ??= new Set()).add(`${P.x}, ${P.y}, ${P.z}`); n.pitProgress.P = null; }
-                line(agent, `[night] ${r.flooded ? `water came into the shelter at ${at(r.feet)}` : `the block at ${(r.stuck ?? []).map(at).join('; ')} does not stay`}: that ${pit ? 'hole' : 'site'} is left for the night; another next`);
+                // #706 round 2 nit 3: no "another next" when the server placed nothing from the stack (the night goes exposed below).
+                line(agent, `[night] ${r.flooded ? `water came into the shelter at ${at(r.feet)}` : `the block at ${(r.stuck ?? []).map(at).join('; ')} does not stay`}: that ${pit ? 'hole' : 'site'} is left for the night${r.serverRefused ? '' : '; another next'}`);
             }
             if (r?.closed) {
                 n.unsettled = 0;

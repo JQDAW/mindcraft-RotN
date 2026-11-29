@@ -1800,23 +1800,32 @@ test('#706 review 5 (iii): a body over the cell (a chicken\'s box from the next 
     assert.equal(r.serverRefused, undefined, r.line);
 });
 
-test('#706 review 3: try 2 never reached placeBlock (a mob stepped into the cell between the tries): no serverRefused', async (t) => {
+test('#706 review 3 (round 2 nit 1, deterministic): try 2 never reached placeBlock (its supports dug away after try 1): no serverRefused', async (t) => {
     t.mock.method(console, 'log', () => {});
     const s = serverSlotBot({ '1,64,0': 'air' }, { refuse: () => true });
-    s.bot.entities = { 1: s.bot.entity };
     let first = true;
     const refused = s.bot.placeBlock;
     s.bot.placeBlock = (ref, face) => {
-        if (first) {
-            first = false;
-            const target = ref.position.plus(face);
-            setTimeout(() => { s.bot.entities[9] = { name: 'chicken', type: 'mob', position: target.offset(0.5, 0, 0.5), height: 0.7 }; }, 900);
-            setTimeout(() => { delete s.bot.entities[9]; }, 1900);
-        }
+        if (first) { first = false; s.world.set('1,63,0', 'air'); s.world.set('1,65,0', 'air'); } // nothing left to place against
         return refused(ref, face);
     };
     const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true, roofRetry: true });
+    assert.equal(s.tries.filter(k => k === '1,64,0').length, 1, `try 2 sent nothing: ${s.tries.join(' ')}`);
     assert.equal(r.serverRefused, undefined, r.line);
+    assert.match(r.line, /1, 64, 0: nothing to place a block against/);
+});
+
+// #706 round 2 nit 2: the hole roof's face retries come after both tries; one that used the stack is no "unchanged".
+test('#706 round 2 nit 2: a hole roof whose face retry used the stack (the block did not stay): no serverRefused', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const s = serverSlotBot({ '0,66,0': 'air', '1,66,0': 'dirt', '-1,66,0': 'dirt', '0,66,1': 'dirt', '0,66,-1': 'dirt' }, { refuse: () => true });
+    let calls = 0;
+    const refused = s.bot.placeBlock;
+    s.bot.placeBlock = (ref, face) => { if (++calls === 3) s.items[0].count--; return refused(ref, face); }; // the first face retry
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true, roofRetry: true });
+    assert.ok(calls >= 3, `the face retries ran: ${calls}`);
+    assert.equal(r.serverRefused, undefined, r.line);
+    assert.deepEqual((r.stuck ?? []).map(key), ['0,66,0'], 'the usual stuck roof');
 });
 
 test('#706 review 4: the cell is not empty after the tries (sand fell into it): no serverRefused', async (t) => {

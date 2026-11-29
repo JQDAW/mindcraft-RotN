@@ -664,6 +664,8 @@ function serverRefuses(bot, target, mode, note, reasons, sentBy = []) {
     if (!reasons?.stopRule || reasons.serverRefused || !note.resynced || !h || !(h.before > 0) || h.after < h.before) return false;
     if (!Number.isInteger(reasons.placedSoFar) || reasons.placedSoFar > 0) return false;
     if (!sentBy[0] || !sentBy[1]) return false; // #706 review 3: both tries reached placeBlock (a support dug between them: no)
+    // #706 round 2 nit 2: the hole roof's face retries (after both tries) used the stack: not unchanged.
+    if (heldCount(bot, bot.heldItem ?? mode.items(bot)[0]) < h.before) return false;
     const b = bot.blockAt(target);
     if (!(isEmpty(b) || isLiquid(b))) return false; // #706 review 4: gravel, sand or scaffolding came into it: not this
     if (overlapping(bot, target).length || botBoxIn(bot, target) || bot.interrupt_code) return false;
