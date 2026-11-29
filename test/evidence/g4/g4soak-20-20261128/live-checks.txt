@@ -1,0 +1,36 @@
+[inv 00:50]
+no_trap: ok; 0 span(s)
+- I1 trapped: 0 (0 path-failure episodes, 0 failed path attempts; 0 trap spans; 0 escape episodes: 0 not cleared, 0 interrupted, 0 cleared, the longest cleared in 0 s; longest 0 min)
+- I2 enclosed-morning: 0 still-enclosed hand-backs ("could not leave the shelter" and the like), 0 nights in the same shelter as the night before
+- I6 starving: 0 food lines at 4 or less (lowest 18), 0 "no safe food" runs over 5 min (longest 0 min), 0 starving hurt lines
+- I10 death-loop: 0 loops (0 of 0 deaths)
+[inv 01:10]
+no_trap: ok; 0 span(s)
+- I1 trapped: 0 (0 path-failure episodes, 0 failed path attempts; 0 trap spans; 0 escape episodes: 0 not cleared, 0 interrupted, 0 cleared, the longest cleared in 0 s; longest 0 min)
+- I2 enclosed-morning: 0 still-enclosed hand-backs ("could not leave the shelter" and the like), 0 nights in the same shelter as the night before
+- I6 starving: 0 food lines at 4 or less (lowest 13), 0 "no safe food" runs over 5 min (longest 0 min), 0 starving hurt lines
+- I10 death-loop: 0 loops (0 of 0 deaths)
+[inv 01:30]
+no_trap: ok; 0 span(s)
+- I1 trapped: 0 (0 path-failure episodes, 0 failed path attempts; 0 trap spans; 0 escape episodes: 0 not cleared, 0 interrupted, 0 cleared, the longest cleared in 0 s; longest 0 min)
+- I2 enclosed-morning: 0 still-enclosed hand-backs ("could not leave the shelter" and the like), 0 nights in the same shelter as the night before
+- I6 starving: 0 food lines at 4 or less (lowest 8), 0 "no safe food" runs over 5 min (longest 0 min), 0 starving hurt lines
+- I10 death-loop: 0 loops (0 of 0 deaths)
+[inv 01:51]
+no_trap: ok; 0 span(s)
+- I1 trapped: 0 (0 path-failure episodes, 0 failed path attempts; 0 trap spans; 0 escape episodes: 0 not cleared, 0 interrupted, 0 cleared, the longest cleared in 0 s; longest 0 min)
+- I2 enclosed-morning: 0 still-enclosed hand-backs ("could not leave the shelter" and the like), 0 nights in the same shelter as the night before
+- I6 starving: 0 food lines at 4 or less (lowest 8), 0 "no safe food" runs over 5 min (longest 0 min), 0 starving hurt lines
+- I10 death-loop: 0 loops (0 of 1 deaths)
+[inv 02:11]
+no_trap: ok; 0 span(s)
+- I1 trapped: 1 (1 path-failure episodes, 4 failed path attempts; 0 trap spans; 1 escape episodes: 0 not cleared, 0 interrupted, 1 cleared, the longest cleared in 21 s; longest 1.8 min)
+- I2 enclosed-morning: 0 still-enclosed hand-backs ("could not leave the shelter" and the like), 0 nights in the same shelter as the night before
+- I6 starving: 0 food lines at 4 or less (lowest 8), 0 "no safe food" runs over 5 min (longest 0 min), 0 starving hurt lines
+- I10 death-loop: 0 loops (0 of 1 deaths)
+[inv 02:31]
+no_trap: ok; 0 span(s)
+- I1 trapped: 1 (1 path-failure episodes, 4 failed path attempts; 0 trap spans; 1 escape episodes: 0 not cleared, 0 interrupted, 1 cleared, the longest cleared in 21 s; longest 1.8 min)
+- I2 enclosed-morning: 0 still-enclosed hand-backs ("could not leave the shelter" and the like), 0 nights in the same shelter as the night before
+- I6 starving: 0 food lines at 4 or less (lowest 8), 0 "no safe food" runs over 5 min (longest 0 min), 0 starving hurt lines
+- I10 death-loop: 0 loops (0 of 1 deaths)
