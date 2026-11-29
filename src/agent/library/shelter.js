@@ -498,6 +498,7 @@ async function placeOnce(bot, target, interior, mode, why = () => {}, note = nul
     try {
         await bot.equip(item, 'hand');
         await bot.lookAt(ref.position.offset(0.5, 0.5, 0.5).plus(face.scaled(0.5)), true);
+        if (note) note.sent = (note.sent ?? 0) + 1; // #706 review 3: a place that went out (fillCell's stop rule)
         await bot.placeBlock(ref, face);
     } catch {
         // mineflayer can throw although the block was placed (a late or missed update): look.
@@ -565,6 +566,7 @@ export async function fillCell(bot, target, interior, mode, reasons = null) {
     if (!mode.accept(bot.blockAt(target)) && mobIn(bot, target)) hits = await hitOutOf(bot, target);
     if (reasons) reasons.fought = (reasons.fought ?? 0) + hits;
     const note = {};
+    const sentBy = []; // #706 review 3: whether each of the two tries sent its place
     for (let attempt = 0; attempt < 2; attempt++) {
         if (mode.accept(bot.blockAt(target))) return true;
         // Soak 11 (A1): stopped between the placements of a cell too.
@@ -583,13 +585,17 @@ export async function fillCell(bot, target, interior, mode, reasons = null) {
         }
         if (!isEmpty(bot.blockAt(target)) && !isLiquid(bot.blockAt(target))) { why(`${bot.blockAt(target)?.name ?? 'something'} is in it`); return false; }
         const before = heldCount(bot, mode.items(bot)[0]);
+        const sent0 = note.sent ?? 0;
         if (await placeOnce(bot, target, interior, mode, why, note)) return true;
+        sentBy[attempt] = (note.sent ?? 0) > sent0;
         await sleep(LATE_UPDATE_MS);
         if (mode.accept(bot.blockAt(target))) return true;
         // Soak 11 (B5): the block did not stay and the stack held did not shrink: the server did not
         // place from it (the main-hand stack Corpse Complex kept through a death was out of step
         // with the server's at -95, 68, -134 and -48, 80, -140). A window click makes the server send
-        // the slot's true contents; then one more try.
+        // the slot's true contents; then one more try. Soak 20 (S20a, net-forge's check): most likely not the stack but the
+        // held slot (after a death the server holds hotbar slot 0 and says nothing; Corpse Complex keeps the main hand at
+        // its old index), which this click does not fix: net-forge's patches/mineflayer sends the slot on the respawn.
         note.held = { name: bot.heldItem?.name ?? 'nothing', slot: bot.heldItem?.slot ?? null, before, after: heldCount(bot, bot.heldItem) };
         if (attempt === 0 && before > 0 && note.held.after >= before && await resyncStack(bot, bot.heldItem)) note.resynced = true;
     }
@@ -611,6 +617,13 @@ export async function fillCell(bot, target, interior, mode, reasons = null) {
         }
         note.faces = tried.size;
     }
+    // Soak 20 (S20a, the lead's answers 2-3): both tries placed nothing, the held stack unchanged after the resync, no
+    // body over the cell, and nothing placed yet in this build: the server is not placing from the held stack (after the
+    // 01:47:34 death its main hand was another hotbar slot; every cell of the dirt shelter and the hole failed so, and the
+    // sites were left as ones whose block does not stay). The build ends (reasons.serverRefused), and the cell is not one
+    // whose block does not stay (reasons.stuck). The held slot after a death is net-forge's (patches/mineflayer: the
+    // slot sent again on the respawn packet); nothing more is tried here.
+    serverRefuses(bot, target, mode, note, reasons, sentBy);
     // Soak 5: say what is there now and any body over the cell (a troll's wide box stops a placement).
     if (reasons && !reasons.has(key(target))) {
         const now = bot.blockAt(target)?.name ?? 'unknown';
@@ -621,7 +634,9 @@ export async function fillCell(bot, target, interior, mode, reasons = null) {
         const where = `the bot at ${exactAt(bot)}${isLiquid(feetBlock) ? ', in water' : ''}${botBoxIn(bot, target) ? ', its own box in the cell' : ''}`;
         const h = note.held;
         const held = h ? `; held ${h.name} in slot ${h.slot ?? '?'}: ${h.before} before, ${h.after} after${note.resynced ? ' (the slot was resynced between the tries)' : ''}` : '';
-        (reasons.stuck ??= new Set()).add(key(target));
+        // Soak 20 (S20a): the stack, not the cell; #706 review 1 (the lead): the hole's roof cell stays stuck, so #652's
+        // one-deeper try still runs.
+        if (!reasons.serverRefused || mode.faceRetryCell === key(target)) (reasons.stuck ??= new Set()).add(key(target));
         // Soak 16 night 3: the other faces tried, and the living entities within 2 blocks of the cell (not over it), at the
         // end of the line, for the evidence.
         const overSet = new Set(overlapping(bot, target));
@@ -630,9 +645,31 @@ export async function fillCell(bot, target, interior, mode, reasons = null) {
             && e.position.distanceTo(target.offset(0.5, 0.5, 0.5)) <= 2)
             .map(e => `${e.name ?? e.type ?? 'entity'} at ${e.position.x.toFixed(2)}, ${e.position.y.toFixed(2)}, ${e.position.z.toFixed(2)}`);
         const more = `${note.faces > 1 ? `; then ${note.faces - 1} other face${note.faces > 2 ? 's' : ''} tried` : ''}${near2.length ? `; near it: ${near2.join(', ')}` : ''}`;
-        why(`the block did not stay (placed twice; now ${now}${over.length ? `; ${over.join(', ')} over the cell` : ''}; ${face}; ${where}${held}${more})`);
+        const refused = reasons.serverRefused ? `; ${reasons.serverRefused}` : '';
+        why(`the block did not stay (placed twice; now ${now}${over.length ? `; ${over.join(', ')} over the cell` : ''}; ${face}; ${where}${held}${more}${refused})`);
     }
     return false;
+}
+
+/**
+ * Soak 20 (S20a): fillCell's check after both tries failed: sets reasons.serverRefused when neither try used the held
+ * stack although both sent their place and the slot was resynced between them, and the cell is still empty (or liquid).
+ * Only in a new build (#706 review 1, the lead: reasons.stopRule, not a repair: a repair's one refused cell would end it
+ * at every check all night) that placed nothing yet (reasons.placedSoFar 0: a stack the server placed from in this build
+ * is not refused); fillCell's other callers keep their own retries. Never with a body over the cell or the bot's own box
+ * in it. One "[shelter]" line.
+ */
+function serverRefuses(bot, target, mode, note, reasons, sentBy = []) {
+    const h = note.held;
+    if (!reasons?.stopRule || reasons.serverRefused || !note.resynced || !h || !(h.before > 0) || h.after < h.before) return false;
+    if (!Number.isInteger(reasons.placedSoFar) || reasons.placedSoFar > 0) return false;
+    if (!sentBy[0] || !sentBy[1]) return false; // #706 review 3: both tries reached placeBlock (a support dug between them: no)
+    const b = bot.blockAt(target);
+    if (!(isEmpty(b) || isLiquid(b))) return false; // #706 review 4: gravel, sand or scaffolding came into it: not this
+    if (overlapping(bot, target).length || botBoxIn(bot, target) || bot.interrupt_code) return false;
+    reasons.serverRefused = `the server placed nothing from the ${h.name} in slot ${h.slot ?? '?'} (the count unchanged on both tries, the slot resynced between them)`;
+    console.log(`[shelter] ${reasons.serverRefused}: not placing more from it in this build`);
+    return true;
 }
 
 /**
@@ -884,6 +921,9 @@ export async function buildShelter(bot, { site = null, radius = 4, keepSoft = fa
             // #584 nit 8: also one fillCell saw between its tries: the build ends there (it could close
             // the shelter at a later cell and still say "the repair stopped").
             if (reasons.aborted) { reasons.stopped = true; break; }
+            if (reasons.serverRefused) { reasons.stopped = true; break; } // soak 20 (S20a): the stack, not the site
+            reasons.placedSoFar = placed;
+            reasons.stopRule = !site || roofRetry; // #706 review 1: a new build or a fresh hole, never a repair
             const why = abort?.() ?? null;
             if (why) { reasons.stopped = true; reasons.aborted = why; break; }
             const b = bot.blockAt(pos);
@@ -944,6 +984,9 @@ export async function buildShelter(bot, { site = null, radius = 4, keepSoft = fa
     // Soak 11 (B3): the cells whose block did not stay (or held the bot's own body), for the caller to remember.
     const stuck = closed ? [] : [...(reasons.stuck ?? [])].map(k => { const [x, y, z] = k.split(',').map(Number); return new Vec3(x, y, z); });
     if (reasons.aborted) return { closed, feet, placed, missing, soft, line, aborted: reasons.aborted, ...(stuck.length ? { stuck } : {}) };
+    // Soak 20 (S20a): the server placed nothing from the held stack: no cell is remembered as one that does not stay.
+    // #706 review 6: earlier stuck cells (and the hole's roof, review 1) are kept.
+    if (reasons.serverRefused && !closed) return { closed, feet, placed, missing, soft, line, serverRefused: reasons.serverRefused, ...(stuck.length ? { stuck } : {}) };
     // Round 9 B (fix d): dirt walls can be dug by any zombie; keep dirt ready, so a repair only places.
     if (closed && soft > 0) {
         const held = countOf(softItems(bot));
