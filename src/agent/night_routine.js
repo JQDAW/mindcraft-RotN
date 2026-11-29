@@ -249,7 +249,8 @@ export function forgetNightGoal(agent) {
  */
 function startBackAway(agent, n, ops, plan, tolerateBody, label, done) {
     const bot = agent.bot;
-    startJob(agent, n, label, () => ops.backAway(bot, plan), (r) => {
+    // #708 round 2 review 1: the hands logged inside the job, after the action boundary's handsBefore.
+    startJob(agent, n, label, () => { console.log(`[hands] at the ${label === POCKET_LABEL ? 'side pocket' : 'back-away'}: ${handsText(bot)}`); return ops.backAway(bot, plan); }, (r) => {
         const inTo = !!r?.site || bot.entity.position.floored().equals(plan.to);
         if (!inTo) { console.warn(`[night] ${done === 'backed away' ? 'backing away' : 'the side pocket'} did not work (${r?.why ?? 'no result'}); staying in the shelter at ${at(n.site)}`); return; }
         n.site = plan.to.clone?.() ?? plan.to;
@@ -780,9 +781,16 @@ export function mobReaching(bot, which = shelterTarget, now = Date.now()) {
         const d = e.position.distanceTo(here);
         if (d < bestD) { best = e; bestD = d; }
     }
-    if (best || !hurtRecently(bot, now)) return best;
+    if (best || !hitJustNow(bot, now)) return best;
     return mobInReach(bot, which);
 }
+
+/**
+ * #708 round 2 review 3: a repair stopped on a hit (its abort, "hit by …") in the last REPAIR_HIT.ms also counts as a
+ * hit just now: the next tick's escape may come later than PROVOKED_MS (handsAfter up to 4 s, then the loop).
+ */
+export const REPAIR_HIT = { ms: 10_000 };
+const hitJustNow = (bot, now = Date.now()) => hurtRecently(bot, now) || now - (bot?.rotnRepairHitAt ?? -Infinity) <= REPAIR_HIT.ms;
 
 /**
  * #708 review 1: the main hand and the off hand (slot 45), for the journal at the start of a back-away or a burrow:
@@ -2369,7 +2377,7 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                 const blocksHeld = ops.repairBlocks ? ops.repairBlocks(bot) : 0;
                 // #708 review 3: a guard for ops without mobReaches (with the real ops, (a) leaves no reaching mob out of
                 // its own reach, so this never runs there); #708 review 4: a recent hurt counts as reaching too.
-                const ownReach = !!reaching.mob?.position && (inMeleeReach(bot, reaching.mob) || hurtRecently(bot)); // (the hurt on its own clock, Date.now)
+                const ownReach = !!reaching.mob?.position && (inMeleeReach(bot, reaching.mob) || hitJustNow(bot)); // (the hurt on its own clock, Date.now)
                 const firstKey = reaching.mob.id ?? name;
                 const openText = `the shelter is open at ${need.todo.map(at).join('; ')}`;
                 const repairing = !other && !heldMelee && !ownReach && blocksHeld > 0 && n.repairFirstFor !== firstKey;
@@ -2381,7 +2389,6 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                 if (plan) {
                     n.backedAway = true;
                     console.log(`[night] ${openText} (the back-away below)`); // soak 20 (S20b): its own line, before (the line below as the tests read it)
-                    console.log(`[hands] at the back-away: ${handsText(bot)}`); // #708 review 1: what a death here would keep
                     line(agent, `[night] ${why}: backing away into ${at(plan.to)}`);
                     startBackAway(agent, n, ops, plan, tolerateBody, BACK_AWAY_LABEL, 'backed away');
                     return 'night:inside';
@@ -2403,10 +2410,10 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                 } else if (!other && ops.burrowAway && n.nightBurrowTried !== mobKey) {
                     n.nightBurrowTried = mobKey;
                     console.log(`[night] ${openText} (the burrow below)`); // soak 20 (S20b): its own line, before
-                    console.log(`[hands] at the burrow: ${handsText(bot)}`); // #708 review 1
                     line(agent, `[night] ${why}, and no way to back away: burrowing away from it (a step down first)`);
                     const stopAt = meleeReach(reaching.mob) + CLOSE.margin;
-                    startJob(agent, n, BURROW_LABEL, () => ops.burrowAway(bot, reaching.mob, { maxSteps: CLOSE.burrowSteps, stopAt, prefer: 'down' }), (r) => {
+                    // #708 round 2 review 1: the hands logged inside the job, after handsBefore.
+                    startJob(agent, n, BURROW_LABEL, () => { console.log(`[hands] at the burrow: ${handsText(bot)}`); return ops.burrowAway(bot, reaching.mob, { maxSteps: CLOSE.burrowSteps, stopAt, prefer: 'down' }); }, (r) => {
                         const here = burrowedInto(bot, n, ops);
                         const steps = r?.steps ?? 0;
                         n.burrowSteps = (n.burrowSteps ?? 0) + steps; // #580 nit 7: the night's burrow steps
@@ -2467,7 +2474,7 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                 const reachable = hitter ? (ops.meleeNear ?? meleeMobsNear)(bot, FIGHT_FIRST.crowd).filter(m => inShelterReachOf(bot, m)) : [];
                 const allBlocked = reachable.length > 0 && reachable.every(m => (ops.recentlyBlocked ?? recentlyBlocked)(bot, m, abortNow()));
                 if (hitter && allBlocked && bot.health > BLOCKED_REPAIR.minHealth) return heldAbort();
-                if (hitter) return `hit by ${aMob(hitter.name ?? 'hostile mob')}`;
+                if (hitter) { bot.rotnRepairHitAt = Date.now(); return `hit by ${aMob(hitter.name ?? 'hostile mob')}`; } // #708 round 2 review 3
                 return heldAbort();
             };
             const heldAbort = () => {

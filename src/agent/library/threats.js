@@ -352,9 +352,27 @@ export function inMeleeReach(bot, entity, slack = REACH_SLACK) {
  * withinMs (default PROVOKED_MS) that the world did not do (a fall, starving), with the mob within
  * its reach.
  */
-/** #708 review 4: the bot was hurt in the last withinMs (PROVOKED_MS), and not by the world (a fall, starving). */
+/** 1.12 effect ids (mineflayer's entity.effects keys): poison and wither hurt in ticks of 1. */
+const POISON_EFFECT = 19, WITHER_EFFECT = 20;
+/**
+ * #708 round 2 review 2: a hurt a mob's hit may have done: 2 or more (fire, poison and wither ticks are 1; a zombie hits
+ * 3 and up), the bot not on fire (entity flag 0x01), not in lava, not out of air, and no poison or wither on it.
+ */
+export function mobLikeHurt(bot) {
+    if (!((bot?.lastDamageTaken ?? 0) >= 2)) return false;
+    const e = bot.entity;
+    if (((e?.metadata?.[0] ?? 0) & 0x01) !== 0) return false;
+    if (e?.effects?.[POISON_EFFECT] || e?.effects?.[WITHER_EFFECT]) return false;
+    const p = e?.position;
+    const lava = (q) => /(^|:)(flowing_)?lava$/.test(bot.blockAt?.(q)?.name ?? '');
+    if (p && (lava(p) || lava(p.offset(0, 1, 0)))) return false;
+    if (Number.isFinite(bot.oxygenLevel) && bot.oxygenLevel <= 0) return false; // drowning
+    return true;
+}
+
+/** #708 review 4: the bot was hurt in the last withinMs (PROVOKED_MS), not by the world (a fall, starving), and by a hit a mob may have done (round 2 review 2). */
 export function hurtRecently(bot, now = Date.now(), withinMs = PROVOKED_MS) {
-    return now - (bot?.lastDamageTime ?? -Infinity) <= withinMs && !worldDamage(bot);
+    return now - (bot?.lastDamageTime ?? -Infinity) <= withinMs && !worldDamage(bot) && mobLikeHurt(bot);
 }
 
 export function hurtingInReach(bot, entity, now = Date.now(), withinMs = PROVOKED_MS) {

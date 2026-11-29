@@ -4867,6 +4867,58 @@ test('#708 review 1, 6: the hands are logged at the back-away and at the burrow,
     await breachAt(u);
     const at = logs2.indexOf('[night] the shelter is open at 1, 64, 0; 1, 65, 0 (the burrow below)');
     assert.ok(at >= 0, logs2.join('\n'));
-    assert.match(logs2[at + 1], /^\[hands\] at the burrow: main hand /);
+    // #708 round 2 review 1: logged inside the job (after the action boundary's handsBefore), so after the burrow line.
+    assert.ok(logs2.slice(at + 1).some(l => /^\[hands\] at the burrow: main hand /.test(l)), logs2.join('\n'));
     assert.ok(u.agent.chat.some(l => /burrowing away from it \(a step down first\)$/.test(l)), u.agent.chat.join('\n'));
+});
+
+// #708 round 2 review 2: only a hit a mob may have done counts as "hurt just now" (fire, lava, poison, wither and drowning
+// ticks did count before).
+test('#708 round 2 review 2: hurtRecently counts a mob-like hit only (2 or more; not on fire, in lava, out of air, poisoned or withered)', async () => {
+    const { hurtRecently } = await import('./library/threats.js');
+    const blocks = {};
+    const base = () => ({ food: 20, lastDamageTime: Date.now(), lastDamageTaken: 3, lastDamageCause: null, oxygenLevel: 20,
+        entity: { position: new Vec3(0.5, 64, 0.5), metadata: [0], effects: {} }, blockAt: (p) => ({ name: blocks[`${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`] ?? 'air' }) });
+    assert.equal(hurtRecently(base()), true, 'a zombie\'s 3');
+    assert.equal(hurtRecently({ ...base(), lastDamageTaken: 1 }), false, 'a tick of 1');
+    const fire = base(); fire.entity.metadata = [0x01];
+    assert.equal(hurtRecently(fire), false, 'on fire');
+    const poison = base(); poison.entity.effects = { 19: { id: 19, amplifier: 0 } };
+    assert.equal(hurtRecently(poison), false, 'poisoned');
+    const wither = base(); wither.entity.effects = { 20: { id: 20, amplifier: 0 } };
+    assert.equal(hurtRecently(wither), false, 'withered');
+    assert.equal(hurtRecently({ ...base(), oxygenLevel: 0 }), false, 'drowning');
+    blocks['0,64,0'] = 'lava';
+    assert.equal(hurtRecently(base()), false, 'in lava');
+    delete blocks['0,64,0'];
+    assert.equal(hurtRecently({ ...base(), lastDamageCause: 'fall' }), false, 'a fall (as before)');
+});
+
+// #708 round 2 review 3: a repair stopped on a hit is remembered (bot.rotnRepairHitAt) and counts for REPAIR_HIT.ms,
+// longer than PROVOKED_MS (the next tick may come after handsAfter's 4 s).
+test('#708 round 2 review 3: the repair\'s hit abort is remembered; mobReaching counts a melee mob within 3 blocks for REPAIR_HIT.ms', async (t) => {
+    quiet(t);
+    const { mobReaching, REPAIR_HIT } = await import('./night_routine.js');
+    assert.equal(REPAIR_HIT.ms, 10_000);
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
+    const s = heldSetup({ plan: false, held: 'none' });
+    s.o.mobInReach = () => zombie;
+    s.o.repairBlocks = () => 4;
+    s.o.buildShelter = (bot, opts = {}) => {
+        if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
+        bot.health = 14;
+        const why = opts.abort();
+        return Promise.resolve({ closed: false, feet: opts.site, placed: 0, line: 'Shelter is not closed', aborted: why });
+    };
+    s.o.burrowAway = () => Promise.resolve({ steps: 0, stopped: 'cornered' });
+    await breachAt(s);
+    const bot = s.agent.bot;
+    assert.ok(Number.isFinite(bot.rotnRepairHitAt) && Date.now() - bot.rotnRepairHitAt < 1000, 'remembered at the abort');
+    const far = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) }; // 2.0 off: out of its own reach
+    bot.entities = { 1: bot.entity, 8: far };
+    bot.lastDamageTime = Date.now() - 5000; // older than PROVOKED_MS
+    bot.rotnRepairHitAt = Date.now() - 5000;
+    assert.equal(mobReaching(bot), far, 'the repair\'s hit 5 s ago still counts');
+    bot.rotnRepairHitAt = Date.now() - REPAIR_HIT.ms - 1;
+    assert.equal(mobReaching(bot), null, 'past REPAIR_HIT.ms');
 });

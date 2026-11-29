@@ -89,3 +89,26 @@ test('#708 review 6 (guard): a back-away whose dig takes the off-hand pickaxe ha
     assert.equal(dug.length, 2, dug.join(' '));
     assert.equal(offName(w), 'stone_pickaxe');
 });
+
+// #708 round 2 review 1: the action boundary (action_manager.runAction -> hands.handsBefore) stowed the off-hand pickaxe
+// at the start of every non-mode action, the burrow's and the back-away's too: at 01:47:34 both pickaxes were in the
+// inventory. The night's escapes and repairs keep it in the off hand now; other actions still stow it.
+test('#708 round 2 review 1: through the real action boundary, the night escapes and repairs keep the off-hand pickaxe; other actions stow it', async (t) => {
+    quiet(t);
+    const { ActionManager } = await import('./action_manager.js');
+    const { REPAIR_LABEL, BACK_AWAY_LABEL, POCKET_LABEL, BURROW_LABEL } = await import('./library/night.js');
+    const { KEEP_OFF_HAND } = await import('./library/hands.js');
+    assert.deepEqual([...KEEP_OFF_HAND].sort(), [BACK_AWAY_LABEL, BURROW_LABEL, POCKET_LABEL, REPAIR_LABEL].sort());
+    const atStart = async (label) => {
+        const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 24] } });
+        __setRegistryForTest(w.bot.registry);
+        const agent = { bot: w.bot, clearBotLogs() {}, cleanKill() {} };
+        const manager = new ActionManager(agent);
+        let seen = null;
+        await manager.runAction(label, () => { seen = offName(w); return Promise.resolve(); }, { timeout: 0 });
+        return seen;
+    };
+    t.after(() => __setRegistryForTest(null));
+    for (const label of [BURROW_LABEL, BACK_AWAY_LABEL, POCKET_LABEL, REPAIR_LABEL]) assert.equal(await atStart(label), 'stone_pickaxe', `${label}: kept in the off hand`);
+    assert.equal(await atStart('action:collectBlocks'), null, 'another action: stowed for the tool choosers, as before');
+});

@@ -116,12 +116,14 @@ export async function offHandToolBack(bot) {
 export async function withOffHandPickaxe(bot, fn) {
     const off = inv.offHand(bot);
     const name = off && isPickaxeItem(off) ? off.name : null;
-    const mainBefore = bot.heldItem?.name ?? null;
+    const mainBefore = bot.heldItem ?? null;
     try {
         return await fn();
     } finally {
         const now = inv.offHand(bot);
-        if (name && now?.name !== name && (!now || now.name === mainBefore)) {
+        // #708 round 2 review 4: what the off hand holds now against the main hand's stack before, by inv.sameStack (name,
+        // metadata, NBT). The pickaxe itself by its name: a dig changes a 1.12 tool's metadata (its damage).
+        if (name && now?.name !== name && (!now || inv.sameStack(now, mainBefore))) {
             // #708 nit 5: through the inventory view (slots 9-44, the main hand's hotbar slot among them).
             const it = inv.view(bot).usable.find(i => i.name === name);
             if (it) {
