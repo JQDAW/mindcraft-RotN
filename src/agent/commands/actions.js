@@ -704,6 +704,12 @@ export const actionsList = [
                 }
                 skills.log(agent.bot, `Warning: ${giver} asked for it, so attacking ${type}, which is never fought otherwise (it hits for ${never.damage}${never.health ? ` and has ${never.health} health` : ''}).`);
             }
+            // #702 round 2 review 1: an exploding mob (the creeper) for the model, here too: canRun is skipped during an
+            // escape climb (and when it throws). A task giver keeps the override.
+            if (mob && threatFor(mob)?.explodes && !giver) {
+                skills.log(agent.bot, attackTexts.explodes(type));
+                return;
+            }
             // Soak 2: at food 4 or lower Hunger Overhaul's weakness leaves the bot unable to hurt an
             // animal; the chase only burns the last hunger (food 0 kills on this pack).
             if (mob && isHuntableAnimal(mob) && tooWeakToHunt(agent.bot) && !hurtBy(agent.bot, mob)) {

@@ -187,36 +187,51 @@ test('#702 review 2: beyond 24 the type-level refusals hold too (a bull, an ende
 
 // Soak 20 (j:2061-2112): the flee reflex backed off from a creeper four times, the model sent !attack("creeper") twice,
 // and the creeper exploded at 1.2 m (hurt 9, health 20 -> 11). The lead's answer 4: refused for the model; a giver runs.
-test('soak 20 (#702 round 2): an exploding mob is refused for the model, near or far, before anything runs; "keep away from it" with no bow, the bow hint with one and arrows', async (t) => {
+test('soak 20 (#702 round 2): an exploding mob is refused for the model, near or far, before anything runs; "keep away from it" (no bow hint: the bot has no bow command)', async (t) => {
     quiet(t);
-    const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 36: ['spartanweaponry:club_wood', 1] } });
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 36: ['spartanweaponry:club_wood', 1], 10: ['bow', 1], 11: ['arrow', 16] } });
     useRegistry(t, w.bot);
     const c = w.addEntity({ name: 'creeper', type: 'mob', position: new Vec3(3, 64, 0) });
-    assert.deepEqual(attackCanRun({ bot: w.bot }, 'creeper'), { code: 'explodes', why: 'Not attacking creeper: it explodes when close (soak 20: hurt 9 at 1.2 m). Keep away from it.' });
+    const words = 'Not attacking creeper: it explodes when close (soak 20: hurt 9 at 1.2 m). Keep away from it; the bot backs off by itself.';
+    assert.deepEqual(attackCanRun({ bot: w.bot }, 'creeper'), { code: 'explodes', why: words }, 'the same with a bow and arrows held');
+    assert.equal(attackTexts.explodes('creeper'), words);
     const runs = [];
     const agent = agentFor(w.bot, runs);
     const reply = await executeCommand(agent, '!attack("creeper")');
     assert.deepEqual(runs, [], 'perform never ran (nothing running is stopped)');
-    assert.match(reply, /^Not attacking creeper: it explodes when close/);
+    assert.equal(reply, words);
     c.position = new Vec3(40, 64, 0);
     assert.equal(attackCanRun({ bot: w.bot }, 'creeper').code, 'explodes', 'beyond 24 too (no "go to it")');
     assert.equal(attackCanRun({ bot: w.bot }, 'creeper', { sender: 'Player1' }).code, 'out-of-reach', 'a giver: not refused');
     assert.doesNotMatch(attackCanRun({ bot: w.bot }, 'creeper', { sender: 'Player1' }).why, /Go to it first/, 'and still no "go to it" for a mob to keep away from');
     c.position = new Vec3(3, 64, 0);
     assert.equal(attackCanRun({ bot: w.bot }, 'creeper', { sender: 'Player1' }), null, 'a giver\'s near one runs');
-    const b = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 36: ['bow', 1], 10: ['arrow', 16] } });
-    __setRegistryForTest(b.bot.registry);
-    b.addEntity({ name: 'creeper', type: 'mob', position: new Vec3(3, 64, 0) });
-    assert.match(attackCanRun({ bot: b.bot }, 'creeper').why, /Shoot it with your bow from a distance, or let the bot back off\.$/);
-    const bowOnly = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 36: ['bow', 1] } });
-    __setRegistryForTest(bowOnly.bot.registry);
-    bowOnly.addEntity({ name: 'creeper', type: 'mob', position: new Vec3(3, 64, 0) });
-    assert.match(attackCanRun({ bot: bowOnly.bot }, 'creeper').why, /Keep away from it\.$/, 'a bow with no arrows: no bow hint');
     // A zombie is not affected.
     const z = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 36: ['spartanweaponry:club_wood', 1] } });
     __setRegistryForTest(z.bot.registry);
     z.addEntity({ name: 'zombie', type: 'mob', position: new Vec3(3, 64, 0) });
     assert.equal(attackCanRun({ bot: z.bot }, 'zombie'), null);
+});
+
+// #702 round 2 review 1: canRun is skipped during an escape climb (preconditions.js checkCanRun); the perform refuses too.
+test('#702 round 2: !attack("creeper") during an escape climb (canRun skipped): the perform refuses it, no hit; a giver\'s goes on', async (t) => {
+    quiet(t);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 36: ['spartanweaponry:club_wood', 1] } });
+    useRegistry(t, w.bot);
+    w.addEntity({ name: 'creeper', type: 'mob', position: new Vec3(3, 64, 0) });
+    w.bot.rotnClimbing = true;
+    let hits = 0;
+    w.bot.attack = () => { hits++; return Promise.resolve(); };
+    const runs = [];
+    const agent = agentFor(w.bot, runs);
+    const reply = await executeCommand(agent, '!attack("creeper")');
+    assert.deepEqual(runs, ['action:attack'], 'canRun skipped mid-climb: the perform ran');
+    assert.match(reply, /Not attacking creeper: it explodes when close \(soak 20: hurt 9 at 1\.2 m\)\. Keep away from it; the bot backs off by itself\./);
+    assert.equal(hits, 0, 'no hit');
+    // A giver's !attack is not refused by the backstop (it goes on to the attack's own checks).
+    w.bot.output = '';
+    const giver = await executeCommand(agent, '!attack("creeper")', { sender: 'Player1' }).catch(e => String(e));
+    assert.doesNotMatch(String(giver), /explodes when close/);
 });
 
 test('#702 review 3: an animal that hurt the bot, all given up as unreachable: the hostile path\'s words (the fight path, not the hunt)', (t) => {

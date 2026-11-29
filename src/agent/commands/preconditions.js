@@ -129,18 +129,12 @@ export const attackTexts = {
     tooWeak: (type, food) => `Not hunting ${type}: your food is ${food}, and at ${HUNT_MIN_FOOD} or lower you are too weak to hurt it (weakness). Eat anything you hold, or !forage nearby; food 0 kills you at once on this pack.`,
     noWeapon: (type) => `Not hunting ${type}: you hold no weapon. Forage for food first (!forage); make a weapon (a wooden club from 2 logs, no table: !craftRecipe("spartanweaponry:club_wood", 1)) before you hunt.`,
     provokedOnly: (type) => `Not attacking ${type}: it attacks only when hurt, and it has not hurt you. Leave it alone; if it attacks you, the bot defends itself.`,
+    // Soak 20 (j:2110-2112), #702 round 2 (the lead's decision: no bow hint, the bot has no bow command).
+    explodes: (type) => `Not attacking ${type}: it explodes when close (soak 20: hurt 9 at 1.2 m). Keep away from it; the bot backs off by itself.`,
 };
 /** How far !attack looks (skills.attackNearest and the perform: getNearbyEntities 24). */
 export const ATTACK_REACH = 24;
 
-/** Soak 20 (S20c item 3, in #702 round 2): a bow and arrows held (the bow hint of the exploding mob's refusal). */
-const BOW = /(^|[:_])(long)?bow$/;
-export const holdsBowAndArrows = (bot) => {
-    const names = [...(bot?.inventory?.items?.() ?? []), inv.offHand(bot)].filter(Boolean).map(i => i.name ?? '');
-    return names.some(n => BOW.test(n)) && names.some(n => /arrow/.test(n));
-};
-/** Soak 20 (j:2110-2112, the lead's answer 4): an exploding mob, for the model: never in melee. */
-export const explodesText = (type, bot) => `Not attacking ${type}: it explodes when close (soak 20: hurt 9 at 1.2 m). ${holdsBowAndArrows(bot) ? 'Shoot it with your bow from a distance, or let the bot back off.' : 'Keep away from it.'}`;
 /** Reactions whose mob is not walked to: the "go to it first" hint is never given for them (#702 review 2). */
 const KEEP_AWAY = ['avoid', 'keep-distance', 'take-cover'];
 
@@ -173,7 +167,7 @@ export function attackCanRun(agent, type, context = null) {
     const t = threatFor(mob);
     const never = t?.provoked ?? null;
     if (never?.fightBack === false && !giver) return { code: 'never-fight', why: attackTexts.neverFight(type, never) };
-    if (t?.explodes && !giver) return { code: 'explodes', why: explodesText(type, bot) };
+    if (t?.explodes && !giver) return { code: 'explodes', why: attackTexts.explodes(type) };
     if (isHuntableAnimal(mob) && tooWeakToHunt(bot) && !hurtBy(bot, mob)) return { code: 'too-weak', why: attackTexts.tooWeak(type, bot.food) };
     if (isHuntableAnimal(mob) && !hasWeapon(bot) && !giver) return { code: 'no-weapon', why: attackTexts.noWeapon(type) };
     if (t?.reaction === 'ignore-unless-provoked' && !hurtBy(bot, mob) && !(giver && never?.fightBack === false)) return { code: 'provoked-only', why: attackTexts.provokedOnly(type) };
