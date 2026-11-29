@@ -1718,7 +1718,7 @@ test('soak 20 (S20a): placed twice, the stack unchanged after a resync, nothing 
     const lines = [];
     t.mock.method(console, 'log', (l) => lines.push(l));
     const s = serverSlotBot({ '1,64,0': 'air', '-1,64,0': 'air', '0,64,1': 'air' }); // the server holds slot 0, the bot 1
-    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true });
+    const r = await buildShelter(s.bot, { keepSoft: true }); // a new build (no site: not a repair, #706 review 1)
     assert.equal(r.closed, false);
     assert.equal(r.serverRefused, 'the server placed nothing from the dirt in slot 37 (the count unchanged on both tries, the slot resynced between them)');
     assert.equal(r.stuck, undefined, 'not a site problem');
@@ -1734,7 +1734,7 @@ test('soak 20 (S20a): the server in step (net-forge\'s respawn re-select: it hol
     t.mock.method(console, 'log', () => {});
     const s = serverSlotBot({ '1,64,0': 'air', '-1,64,0': 'air', '0,64,1': 'air' });
     s.server.slot = 1;
-    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true });
+    const r = await buildShelter(s.bot, { keepSoft: true });
     assert.equal(r.closed, true, r.line);
     assert.equal(s.placed.length, 3);
     assert.equal(r.serverRefused, undefined);
@@ -1745,10 +1745,94 @@ test('soak 20 (S20a): a stack the server placed from in this build is not refuse
     let first = null;
     const s = serverSlotBot({ '1,64,0': 'air', '-1,64,0': 'air' }, { refuse: (q) => { first ??= key(q); return key(q) !== first; } });
     s.server.slot = 1; // in step: the first cell lands
-    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true });
+    const r = await buildShelter(s.bot, { keepSoft: true });
     assert.equal(r.closed, false);
     assert.equal(s.placed.length, 1);
     assert.equal(r.serverRefused, undefined);
     assert.equal(r.stuck?.length, 1, r.line);
     assert.deepEqual(s.written, []);
+});
+
+// #706 review 1 (the lead): the stop rule for new builds only (a repair's one refused cell would end it at every check
+// all night); a fresh hole too, but its roof stays stuck so #652's one-deeper try still runs.
+test('#706 review 1: a repair (a site, no roofRetry) with the signature is not stopped: the cell is remembered as before, no serverRefused', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const s = serverSlotBot({ '1,64,0': 'air', '-1,64,0': 'air' });
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true }); // the night's repair: a site, no roofRetry
+    assert.equal(r.serverRefused, undefined, 'a repair');
+    assert.equal(r.stuck?.length, 2, `both cells tried and remembered: ${r.line}`);
+    assert.equal(new Set(s.tries).size, 2);
+});
+
+test('#706 review 1: a fresh hole whose roof the server places nothing for: serverRefused, and the roof stays stuck (#652\'s deeper try)', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const s = serverSlotBot({ '0,66,0': 'air', '1,66,0': 'dirt', '-1,66,0': 'dirt', '0,66,1': 'dirt', '0,66,-1': 'dirt' }, { refuse: () => true }); // a hole: ground around the roof
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true, roofRetry: true });
+    assert.match(r.serverRefused ?? '', /^the server placed nothing from the dirt in slot 37/);
+    assert.deepEqual((r.stuck ?? []).map(key), ['0,66,0'], `${s.tries.join(' ')} | ${r.line}`);
+});
+
+// #706 review 5: the signature's parts, each pinned.
+test('#706 review 5 (i): try 2 used the stack (its count dropped) although the block did not stay: no serverRefused (the usual case)', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const s = serverSlotBot({ '1,64,0': 'air' }, { refuse: () => true });
+    let calls = 0;
+    const refused = s.bot.placeBlock;
+    s.bot.placeBlock = (ref, face) => { if (++calls === 2) s.items[0].count--; return refused(ref, face); }; // try 2: used, gone
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true, roofRetry: true });
+    assert.equal(r.serverRefused, undefined, `${calls} ${s.items[0].count} ${s.tries.join(' ')} | ${r.line}`);
+});
+
+test('#706 review 5 (ii): the resync failed (no free slot): no serverRefused', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const s = serverSlotBot({ '1,64,0': 'air', '-1,64,0': 'air' }, { refuse: () => true });
+    s.bot.moveSlotItem = () => Promise.reject(new Error('rejected'));
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true, roofRetry: true });
+    assert.equal(r.serverRefused, undefined, r.line);
+    assert.doesNotMatch(r.line, /resynced between the tries/);
+});
+
+test('#706 review 5 (iii): a body over the cell (a chicken\'s box from the next cell): no serverRefused', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const s = serverSlotBot({ '1,64,0': 'air' }, { refuse: () => true });
+    s.bot.entities = { 1: s.bot.entity, 9: { name: 'chicken', type: 'mob', position: new Vec3(2.25, 64, 0.5), width: 0.6, height: 0.7 } };
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true, roofRetry: true });
+    assert.equal(r.serverRefused, undefined, r.line);
+});
+
+test('#706 review 3: try 2 never reached placeBlock (a mob stepped into the cell between the tries): no serverRefused', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const s = serverSlotBot({ '1,64,0': 'air' }, { refuse: () => true });
+    s.bot.entities = { 1: s.bot.entity };
+    let first = true;
+    const refused = s.bot.placeBlock;
+    s.bot.placeBlock = (ref, face) => {
+        if (first) {
+            first = false;
+            const target = ref.position.plus(face);
+            setTimeout(() => { s.bot.entities[9] = { name: 'chicken', type: 'mob', position: target.offset(0.5, 0, 0.5), height: 0.7 }; }, 900);
+            setTimeout(() => { delete s.bot.entities[9]; }, 1900);
+        }
+        return refused(ref, face);
+    };
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true, roofRetry: true });
+    assert.equal(r.serverRefused, undefined, r.line);
+});
+
+test('#706 review 4: the cell is not empty after the tries (sand fell into it): no serverRefused', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    let calls = 0;
+    const s = serverSlotBot({ '1,64,0': 'air' }, { refuse: (q) => { if (++calls === 2) setTimeout(() => s.world.set(key(q), 'sand'), 100); return true; } });
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true, roofRetry: true });
+    assert.equal(r.serverRefused, undefined, r.line);
+});
+
+test('#706 review 6: earlier stuck cells are kept with serverRefused', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    // The first cell fails another way (a body over it: stuck, no serverRefused), the next one with the signature.
+    const s = serverSlotBot({ '1,64,0': 'air', '-1,64,0': 'air' }, { refuse: () => true });
+    s.bot.entities = { 1: s.bot.entity, 9: { name: 'chicken', type: 'mob', position: new Vec3(2.25, 64, 0.5), width: 0.6, height: 0.7 } };
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true, roofRetry: true });
+    if (r.serverRefused) assert.ok((r.stuck ?? []).some(c => key(c) === '1,64,0'), `the earlier cell kept: ${r.line}`);
+    else assert.fail(`expected the second cell to stop the build: ${r.line}`);
 });

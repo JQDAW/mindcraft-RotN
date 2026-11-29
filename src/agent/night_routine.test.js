@@ -4669,7 +4669,7 @@ test('soak 16 (E3): a shelter on the ground whose leave tries all failed: the es
 // every cell "placed twice; now air" from the same unchanged stack, and the sites near the spawn left as ones whose block
 // does not stay. A build the server placed nothing from (buildShelter's serverRefused) is one try, and the night goes
 // to its no-shelter rule at once: no hole, no other site, no cell remembered.
-test('soak 20 (S20a): a build whose held stack the server places nothing from: one try, no hole, no bad cells, the no-shelter rule', async (t) => {
+test('soak 20 (S20a, #706 review 2): a build whose held stack the server places nothing from: one try, exposed at once (no hole, no bad cells); the exposed retries still try again, at most EXPOSED_RETRIES', async (t) => {
     quiet(t);
     const agent = fakeAgent({ t: NIGHT });
     const o = ops();
@@ -4678,14 +4678,18 @@ test('soak 20 (S20a): a build whose held stack the server places nothing from: o
     o.buildShelter = () => { builds++; return Promise.resolve({ closed: false, feet: SITE, placed: 0, line: 'Shelter at 0, 64, 0 is not closed', serverRefused: refused }); };
     o.digPit = () => { pits++; return Promise.resolve(null); };
     let now = 0;
-    const run = async () => { now += RETRY_MS + 1; nightTick(agent, { now, ops: o }); await settle(agent); };
+    const run = async (dt = RETRY_MS + 1) => { now += dt; nightTick(agent, { now, ops: o }); await settle(agent); };
     await run();
     const n = nightState(agent);
     assert.equal(n.state, 'exposed', agent.chat.join('\n'));
     assert.equal(n.attempts, 1);
     assert.equal(n.badCells?.size ?? 0, 0);
-    assert.match(agent.chat.at(-1), /^\[night\] no shelter: the server placed nothing from the dirt in slot 37 \(.*\); no other site or hole tried \(the stack, not the site\); /);
-    await run(); await run();
-    assert.equal(builds, 1, 'no further build tonight');
+    assert.match(agent.chat.at(-1), /^\[night\] no shelter: the server placed nothing from the dirt in slot 37 \(.*\); no other site or hole for now \(the stack, not the site; the exposed retries still try again\); /);
+    assert.equal(builds, 1);
+    // The exposed retries (quiet for EXPOSED_RETRY_MS each): a build each, never a hole, and no more than EXPOSED_RETRIES.
+    for (let k = 0; k < 40; k++) await run(EXPOSED_RETRY_MS / 2 + 1);
+    assert.equal(builds, 1 + EXPOSED_RETRIES, agent.chat.join('\n'));
+    assert.equal(EXPOSED_RETRIES, 4);
     assert.equal(pits, 0, 'no hole');
+    assert.ok(agent.chat.some(l => l.includes(`trying a shelter again (${EXPOSED_RETRIES} of ${EXPOSED_RETRIES})`)), agent.chat.join('\n'));
 });
