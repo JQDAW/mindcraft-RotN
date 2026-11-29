@@ -44,7 +44,7 @@ export async function awaitDrop(bot, block, { gained = () => false, gave = () =>
     const self = bot.entity;
     let seen = Object.values(bot.entities ?? {}).find(nearCell) ?? null;
     let seenAt = seen ? start : null;
-    let collectAt = null;
+    let collectAt = null, collectedSeen = false;
     // The listeners never throw (a throwing listener would break the client's packet handling).
     const onSpawn = (e) => { try { if (!seen && nearCell(e)) { seen = e; seenAt = Date.now(); } } catch { /* ignored */ } };
     const onCollect = (collector, collected) => {
@@ -52,7 +52,8 @@ export async function awaitDrop(bot, block, { gained = () => false, gave = () =>
             const mine = collector === self || (collector?.id != null && collector.id === self?.id);
             // #697 round 2 nit 1: a collect of any item near the cell, an older one too (the new drop may have merged
             // into it on the server, and its set_slot be swallowed: 'server', not 'gone').
-            if (mine && collectAt === null && (!seen || collected === seen || collected?.id === seen?.id || nearAny(collected))) collectAt = Date.now();
+            const isSeen = !!seen && (collected === seen || (collected?.id != null && collected.id === seen.id));
+            if (mine && collectAt === null && (!seen || isSeen || nearAny(collected))) { collectAt = Date.now(); collectedSeen = isSeen; }
         } catch { /* ignored */ }
     };
     try { bot.on?.('entitySpawn', onSpawn); bot.on?.('playerCollect', onCollect); } catch { /* no events */ }
@@ -88,8 +89,10 @@ export async function awaitDrop(bot, block, { gained = () => false, gave = () =>
         const seenText = seen ? `seen after ${ms(seenAt)}` : 'no drop seen';
         const done = ended(seenText);
         if (done) return done;
-        if (collectAt !== null) return { outcome: 'server', line: `${where}: ${seenText}, picked up by the server (its collect after ${ms(collectAt)}), inventory not updated yet` };
-        if (seen && bot.entities?.[seen.id]) return { outcome: 'left', line: `${where}: ${seenText}, not picked up (still on the ground after ${ms(Date.now())})` };
+        // #702 review 5: the bot collected an older item while the drop it saw is still on the ground: 'left', not 'server'.
+        const seenLeft = !!seen && !!bot.entities?.[seen.id];
+        if (collectAt !== null && !(seenLeft && !collectedSeen)) return { outcome: 'server', line: `${where}: ${seenText}, picked up by the server (its collect after ${ms(collectAt)}), inventory not updated yet` };
+        if (seenLeft) return { outcome: 'left', line: `${where}: ${seenText}, not picked up (still on the ground after ${ms(Date.now())})` };
         return { outcome: 'gone', line: `${where}: ${seenText}, gone with no pickup by the bot` };
     } finally {
         try { bot.removeListener?.('entitySpawn', onSpawn); bot.removeListener?.('playerCollect', onCollect); } catch { /* gone */ }

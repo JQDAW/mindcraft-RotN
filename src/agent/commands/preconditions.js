@@ -133,12 +133,27 @@ export const attackTexts = {
 /** How far !attack looks (skills.attackNearest and the perform: getNearbyEntities 24). */
 export const ATTACK_REACH = 24;
 
+/** Soak 20 (S20c item 3, in #702 round 2): a bow and arrows held (the bow hint of the exploding mob's refusal). */
+const BOW = /(^|[:_])(long)?bow$/;
+export const holdsBowAndArrows = (bot) => {
+    const names = [...(bot?.inventory?.items?.() ?? []), inv.offHand(bot)].filter(Boolean).map(i => i.name ?? '');
+    return names.some(n => BOW.test(n)) && names.some(n => /arrow/.test(n));
+};
+/** Soak 20 (j:2110-2112, the lead's answer 4): an exploding mob, for the model: never in melee. */
+export const explodesText = (type, bot) => `Not attacking ${type}: it explodes when close (soak 20: hurt 9 at 1.2 m). ${holdsBowAndArrows(bot) ? 'Shoot it with your bow from a distance, or let the bot back off.' : 'Keep away from it.'}`;
+/** Reactions whose mob is not walked to: the "go to it first" hint is never given for them (#702 review 2). */
+const KEEP_AWAY = ['avoid', 'keep-distance', 'take-cover'];
+
 /**
  * !attack's canRun: the perform's own early refusals, before anything running is stopped (the never-fight animal,
  * too weak to hunt, no weapon, one that attacks only when hurt; a task giver keeps today's overrides), and:
  * - every one of the type within 24 was given up as unreachable in the last 5 min (dl17:1995): attackNearest's text;
  * - none within 24 but one in sight (64; dl17:1393, 1414): how far, and !searchForEntity first;
  * - none in sight: said, with the animals in sight.
+ * #702 review 2: the type-level refusals run on the nearest one within 24, else the nearest in sight, before the
+ * distance branches (a bull, an enderman or a creeper beyond 24 got "go to it first"); the hint is never given for a
+ * mob to keep away from. Soak 20 (the lead's answer 4): an exploding mob (threats: explodes, the creeper) is refused
+ * for the model; a task giver keeps the override.
  * The ownership and herd checks stay in perform (they pick the target).
  */
 export function attackCanRun(agent, type, context = null) {
@@ -146,33 +161,41 @@ export function attackCanRun(agent, type, context = null) {
     if (!bot?.entity?.position || typeof type !== 'string') return null;
     const giver = context?.sender ?? null;
     const near = world.getNearbyEntities(bot, ATTACK_REACH).filter(e => e.name === type);
-    const mob = near[0] ?? null;
-    if (mob) {
-        const never = threatFor(mob)?.provoked ?? null;
-        if (never?.fightBack === false && !giver) return { code: 'never-fight', why: attackTexts.neverFight(type, never) };
-        if (isHuntableAnimal(mob) && tooWeakToHunt(bot) && !hurtBy(bot, mob)) return { code: 'too-weak', why: attackTexts.tooWeak(type, bot.food) };
-        if (isHuntableAnimal(mob) && !hasWeapon(bot) && !giver) return { code: 'no-weapon', why: attackTexts.noWeapon(type) };
-        if (threatFor(mob)?.reaction === 'ignore-unless-provoked' && !hurtBy(bot, mob) && !(giver && never?.fightBack === false)) return { code: 'provoked-only', why: attackTexts.provokedOnly(type) };
+    const here = bot.entity.position;
+    const far = near.length ? null : Object.values(bot.entities ?? {}).filter(e => e && e !== bot.entity && e.name === type && e.position && here.distanceTo(e.position) < ENTITY_SIGHT)
+        .sort((a, b) => here.distanceTo(a.position) - here.distanceTo(b.position))[0] ?? null;
+    const mob = near[0] ?? far;
+    if (!mob) {
+        const seen = animalsInSight(bot);
+        return { code: 'none', why: `No ${type} in sight (${ENTITY_SIGHT} blocks).${seen.length ? ` Animals in sight: ${seen.join(', ')}.` : ''}` };
+    }
+    // Type-level: the same for the nearest within 24 and for one farther in sight.
+    const t = threatFor(mob);
+    const never = t?.provoked ?? null;
+    if (never?.fightBack === false && !giver) return { code: 'never-fight', why: attackTexts.neverFight(type, never) };
+    if (t?.explodes && !giver) return { code: 'explodes', why: explodesText(type, bot) };
+    if (isHuntableAnimal(mob) && tooWeakToHunt(bot) && !hurtBy(bot, mob)) return { code: 'too-weak', why: attackTexts.tooWeak(type, bot.food) };
+    if (isHuntableAnimal(mob) && !hasWeapon(bot) && !giver) return { code: 'no-weapon', why: attackTexts.noWeapon(type) };
+    if (t?.reaction === 'ignore-unless-provoked' && !hurtBy(bot, mob) && !(giver && never?.fightBack === false)) return { code: 'provoked-only', why: attackTexts.provokedOnly(type) };
+    let known = null;
+    try { known = threatOf(mob.name); } catch { known = null; }
+    if (near.length) {
+        // isUnreachable also drops a memo entry whose time is up (#502 nit 3); canRun changes nothing else (#702 review 4).
         if (near.every(e => isUnreachable(bot, e))) {
             // In the words of the path the perform takes: a hostile mob (attackNearest), else an animal (the perform's own).
-            let known = null;
-            try { known = threatOf(mob.name); } catch { known = null; }
-            const hostile = mob.type === 'player' || ['fight', 'avoid', 'keep-distance', 'take-cover'].includes(known?.reaction);
+            // #702 review 3: an animal that hurt the bot is fought as a hostile one.
+            const hostile = mob.type === 'player' || ['fight', ...KEEP_AWAY].includes(known?.reaction) || hurtBy(bot, mob);
             return { code: 'unreachable', why: hostile
                 ? `Not attacking ${type}: the ones near could not be reached in the last ${UNREACHABLE.skipMs / 60_000} min. Try another one, another place, or !forage.`
                 : `Not attacking ${type}: the ones it could not reach in the last ${UNREACHABLE.skipMs / 60_000} min are left alone. Try another one, another place, or !forage.` };
         }
         return null;
     }
-    const here = bot.entity.position;
-    const far = Object.values(bot.entities ?? {}).filter(e => e && e !== bot.entity && e.name === type && e.position && here.distanceTo(e.position) < ENTITY_SIGHT)
-        .sort((a, b) => here.distanceTo(a.position) - here.distanceTo(b.position))[0];
-    if (far) {
-        const d = Math.round(here.distanceTo(far.position));
-        return { code: 'out-of-reach', why: `The nearest ${type} is ${d} blocks away, and !attack reaches ${ATTACK_REACH}. Go to it first: !searchForEntity("${type}", ${ENTITY_SIGHT}), then !attack.` };
+    const d = Math.round(here.distanceTo(far.position));
+    if (KEEP_AWAY.includes(t?.reaction) || KEEP_AWAY.includes(known?.reaction)) {
+        return { code: 'out-of-reach', why: `The nearest ${type} is ${d} blocks away, and !attack reaches ${ATTACK_REACH}. It is a mob to keep away from (${t?.reaction ?? known?.reaction}): do not go to it.` };
     }
-    const seen = animalsInSight(bot);
-    return { code: 'none', why: `No ${type} in sight (${ENTITY_SIGHT} blocks).${seen.length ? ` Animals in sight: ${seen.join(', ')}.` : ''}` };
+    return { code: 'out-of-reach', why: `The nearest ${type} is ${d} blocks away, and !attack reaches ${ATTACK_REACH}. Go to it first: !searchForEntity("${type}", ${ENTITY_SIGHT}), then !attack.` };
 }
 
 /** How long a spot where !forage found nothing is not foraged again by the model (the lead's answer 2: 10 min, the forage radius). */

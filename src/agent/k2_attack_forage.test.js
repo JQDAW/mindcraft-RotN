@@ -129,3 +129,103 @@ test('K2: the hunger mode and the food run only set the spot (forageNearby is th
     assert.equal(await skills.forageNearby(w.bot, { radius: 16 }), false);
     assert.equal(w.bot.rotnForageMiss.radius, 16, 'the run\'s own radius');
 });
+
+// #702 review 1: a forage that never scanned was recorded as a miss, and the model's next !forage there refused for 10 min.
+test('#702 review 1: a forage stopped before it looked (keepGoing false at the start) is no miss: no spot, no nothing-ripe, no Recent failure', async (t) => {
+    const lines = [];
+    quiet(t, lines);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), timeOfDay: 1000 });
+    useRegistry(t, w.bot);
+    w.bot.output = '';
+    const r = await skills.forageNearbyResult(w.bot, { keepGoing: () => false });
+    assert.equal(r.ok, false);
+    assert.notEqual(r.code, 'nothing-ripe');
+    assert.equal(w.bot.rotnForageMiss ?? null, null, 'no spot to refuse');
+    assert.match(w.bot.output, /Foraging stopped before any block \(stopped by its caller\)\./);
+    assert.equal(forageCanRun({ bot: w.bot }), null, 'the next !forage runs');
+});
+
+test('#702 review 1: the first target interrupted is no miss either; the targets exhausted is (the K2 rule)', async (t) => {
+    quiet(t);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), timeOfDay: 1000 });
+    useRegistry(t, w.bot);
+    w.world.set(new Vec3(1, 64, 0), 'harvestcraft:aridgarden', 0);
+    w.bot.dig = () => { w.bot.interrupt_code = true; return Promise.reject(new Error('interrupted')); };
+    w.bot.output = '';
+    const r = await skills.forageNearbyResult(w.bot);
+    assert.equal(r.ok, false);
+    assert.notEqual(r.code, 'nothing-ripe', w.bot.output);
+    assert.equal(w.bot.rotnForageMiss ?? null, null);
+    assert.match(w.bot.output, /Foraging stopped before any block \(interrupted\)\./);
+    // Nothing in the radius at all: the miss, as before.
+    w.bot.interrupt_code = false;
+    w.world.set(new Vec3(1, 64, 0), 'air', 0);
+    const miss = await skills.forageNearbyResult(w.bot);
+    assert.equal(miss.code, 'nothing-ripe');
+    assert.ok(w.bot.rotnForageMiss);
+});
+
+// #702 review 2: the type-level refusals ran only within 24; beyond it any type got "Go to it first".
+test('#702 review 2: beyond 24 the type-level refusals hold too (a bull, an enderman, a sow with no weapon); no "go to it" for a mob to keep away from', (t) => {
+    quiet(t);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), food: 18 });
+    useRegistry(t, w.bot);
+    w.addEntity({ name: 'animania:bull_holstein', type: 'mob', position: new Vec3(40, 64, 0) });
+    w.addEntity({ name: 'enderman', type: 'mob', position: new Vec3(0, 64, 40) });
+    w.addEntity({ name: 'animania:sow_old_spot', type: 'mob', position: new Vec3(-40, 64, 0) });
+    w.addEntity({ name: 'skeleton', type: 'mob', position: new Vec3(0, 64, -40) });
+    w.addEntity({ name: 'zombie', type: 'mob', position: new Vec3(30, 64, 30) });
+    assert.equal(attackCanRun({ bot: w.bot }, 'animania:bull_holstein').code, 'never-fight');
+    assert.equal(attackCanRun({ bot: w.bot }, 'enderman').code, 'provoked-only');
+    assert.equal(attackCanRun({ bot: w.bot }, 'animania:sow_old_spot').code, 'no-weapon');
+    const sk = attackCanRun({ bot: w.bot }, 'skeleton');
+    assert.equal(sk.code, 'out-of-reach');
+    assert.match(sk.why, /It is a mob to keep away from \(take-cover\): do not go to it\.$/);
+    assert.doesNotMatch(sk.why, /searchForEntity/);
+    assert.match(attackCanRun({ bot: w.bot }, 'zombie').why, /Go to it first: !searchForEntity\("zombie", 64\), then !attack\.$/, 'a mob to fight: the hint, as before');
+});
+
+// Soak 20 (j:2061-2112): the flee reflex backed off from a creeper four times, the model sent !attack("creeper") twice,
+// and the creeper exploded at 1.2 m (hurt 9, health 20 -> 11). The lead's answer 4: refused for the model; a giver runs.
+test('soak 20 (#702 round 2): an exploding mob is refused for the model, near or far, before anything runs; "keep away from it" with no bow, the bow hint with one and arrows', async (t) => {
+    quiet(t);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 36: ['spartanweaponry:club_wood', 1] } });
+    useRegistry(t, w.bot);
+    const c = w.addEntity({ name: 'creeper', type: 'mob', position: new Vec3(3, 64, 0) });
+    assert.deepEqual(attackCanRun({ bot: w.bot }, 'creeper'), { code: 'explodes', why: 'Not attacking creeper: it explodes when close (soak 20: hurt 9 at 1.2 m). Keep away from it.' });
+    const runs = [];
+    const agent = agentFor(w.bot, runs);
+    const reply = await executeCommand(agent, '!attack("creeper")');
+    assert.deepEqual(runs, [], 'perform never ran (nothing running is stopped)');
+    assert.match(reply, /^Not attacking creeper: it explodes when close/);
+    c.position = new Vec3(40, 64, 0);
+    assert.equal(attackCanRun({ bot: w.bot }, 'creeper').code, 'explodes', 'beyond 24 too (no "go to it")');
+    assert.equal(attackCanRun({ bot: w.bot }, 'creeper', { sender: 'Player1' }).code, 'out-of-reach', 'a giver: not refused');
+    assert.doesNotMatch(attackCanRun({ bot: w.bot }, 'creeper', { sender: 'Player1' }).why, /Go to it first/, 'and still no "go to it" for a mob to keep away from');
+    c.position = new Vec3(3, 64, 0);
+    assert.equal(attackCanRun({ bot: w.bot }, 'creeper', { sender: 'Player1' }), null, 'a giver\'s near one runs');
+    const b = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 36: ['bow', 1], 10: ['arrow', 16] } });
+    __setRegistryForTest(b.bot.registry);
+    b.addEntity({ name: 'creeper', type: 'mob', position: new Vec3(3, 64, 0) });
+    assert.match(attackCanRun({ bot: b.bot }, 'creeper').why, /Shoot it with your bow from a distance, or let the bot back off\.$/);
+    const bowOnly = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 36: ['bow', 1] } });
+    __setRegistryForTest(bowOnly.bot.registry);
+    bowOnly.addEntity({ name: 'creeper', type: 'mob', position: new Vec3(3, 64, 0) });
+    assert.match(attackCanRun({ bot: bowOnly.bot }, 'creeper').why, /Keep away from it\.$/, 'a bow with no arrows: no bow hint');
+    // A zombie is not affected.
+    const z = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 36: ['spartanweaponry:club_wood', 1] } });
+    __setRegistryForTest(z.bot.registry);
+    z.addEntity({ name: 'zombie', type: 'mob', position: new Vec3(3, 64, 0) });
+    assert.equal(attackCanRun({ bot: z.bot }, 'zombie'), null);
+});
+
+test('#702 review 3: an animal that hurt the bot, all given up as unreachable: the hostile path\'s words (the fight path, not the hunt)', (t) => {
+    quiet(t);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 36: ['spartanweaponry:club_wood', 1] } });
+    useRegistry(t, w.bot);
+    const hen = w.addEntity({ name: HEN, type: 'mob', position: new Vec3(2, 64, 0) });
+    w.bot.rotnUnreachable = new Map([[hen.id, Date.now() + 4 * 60_000]]);
+    assert.match(attackCanRun({ bot: w.bot }, HEN).why, /the ones it could not reach in the last 5 min are left alone/, 'not hurt: the animal path');
+    w.bot.lastDamageTime = Date.now();
+    assert.match(attackCanRun({ bot: w.bot }, HEN).why, /the ones near could not be reached in the last 5 min/, 'hurt by it: the hostile path');
+});

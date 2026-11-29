@@ -5125,12 +5125,12 @@ export async function forageNearby(bot, { max = FORAGE_RUN.max, keepGoing = () =
     const before = {};
     for (const item of bot.inventory.items()) { const k = inventoryKey(item) ?? item.name; before[k] = (before[k] ?? 0) + item.count; }
     const skipped = [];
-    let done = 0, failed = 0, timedOut = false;
+    let done = 0, failed = 0, timedOut = false, exhausted = false;
     while (done + failed < max) {
         if (run.aborted || bot.interrupt_code || !keepGoing()) break;
         if (Date.now() - start >= L.totalMs) { timedOut = true; break; }
         const target = forageTarget(bot, { bases, skipped, radius }); // soak 14 (F1): the night food run looks 16 blocks out
-        if (!target) break;
+        if (!target) { exhausted = true; break; } // #702 review 1: only this is "nothing here"
         const r = await forageOne(bot, target, run, L);
         if (r === 'interrupted') break;
         if (r === 'ok') done++;
@@ -5146,7 +5146,13 @@ export async function forageNearby(bot, { max = FORAGE_RUN.max, keepGoing = () =
     if (skipped.length) log(bot, `Left alone (may be a player's): ${[...new Set(skipped)].slice(0, 2).join('; ')}.`);
     // Round 17 K2 (soak 17: 8 of 9 !forage found nothing, dl17:1449 on the same spot 19 s later): what was seen and not
     // taken (dl17:2786 "there's a brown mushroom right here"), and the spot, for !forage's canRun (FORAGE_AGAIN).
-    if (done === 0 && failed === 0) {
+    // #702 review 1: only when the targets were exhausted (no target left in the radius). A forage that never looked
+    // (the caller's keepGoing false, a stop, the time limit, the first target interrupted) is no miss: no refusal of the
+    // spot, no Recent failure.
+    if (done === 0 && failed === 0 && !exhausted) {
+        const stop = timedOut ? `the time limit of ${secsText(L.totalMs)}` : (run.aborted || bot.interrupt_code) ? 'interrupted' : 'stopped by its caller';
+        log(bot, `Foraging stopped before any block (${stop}).`);
+    } else if (done === 0 && failed === 0) {
         const p = bot.entity?.position;
         bot.rotnForageMiss = p ? { pos: { x: p.x, y: p.y, z: p.z }, at: Date.now(), radius } : null;
         let seen = '';

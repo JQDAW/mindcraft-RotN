@@ -242,3 +242,15 @@ test('#697 round 2 nit 2: through the collect, an item lying in the cell before 
     assert.match(line ?? '', /: none after \d+ ms$/, lines.join('\n'));
     assert.ok(!lines.some(l => /seen after 0 ms/.test(l)));
 });
+
+test('#702 review 5: the bot collects an older item while the drop it saw is still on the ground: "left", not "server"', async (t) => {
+    const d = drop(t, { spawnMs: 300, collectMs: null, countMs: null }); // the seen drop stays
+    const old = { id: 55, name: 'item', position: new Vec3(1.5, 64, 0.5) };
+    d.bot.entities[55] = old;
+    setTimeout(() => { d.bot.emit('playerCollect', d.bot.entity, old); delete d.bot.entities[55]; }, 700);
+    let r = null;
+    awaitDrop(d.bot, BLOCK, { gained: d.gained, gave: d.gave, pickup: d.pickup, before: new Set([55]) }).then(x => { r = x; });
+    for (let k = 0; k < 400 && !r; k++) { t.mock.timers.tick(10); await flush(); await flush(); }
+    assert.equal(r.outcome, 'left', r.line);
+    assert.match(r.line, /: seen after 3\d\d ms, not picked up \(still on the ground after /, r.line);
+});
