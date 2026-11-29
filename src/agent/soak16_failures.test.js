@@ -296,3 +296,22 @@ test('#652 review 7: a falling block in the column over the roof cell refuses on
     w.world.set(new Vec3(0, 64, 0), 'stone'); // held up by a solid block
     assert.equal(deeperRefusal(w.bot, { hostileNear: () => null }, feet), null);
 });
+
+// #706 review 1 (the lead): a fresh hole whose roof the server placed nothing for (serverRefused) keeps the roof stuck,
+// so #652's one-deeper try still runs.
+test('#706 review 1: a hole build with serverRefused and the roof stuck still goes one deeper', async (t) => {
+    quietT(t);
+    const w = fakeWorld({ ground: [{ below: 64, block: 'dirt' }], set: { '0,61,0': 'air', '0,62,0': 'air', '0,63,0': 'air' }, at: new Vec3(0, 61, 0) });
+    useReg(t, w.bot);
+    const feet = new Vec3(0, 61, 0);
+    const builds = [];
+    const ops = {
+        digPit: () => Promise.resolve(feet),
+        buildShelter: (bot, { site }) => { builds.push(`${site}`); return Promise.resolve(builds.length === 1 ? { closed: false, feet: site, stuck: [site.offset(0, 2, 0)], serverRefused: 'the server placed nothing from the dirt in slot 37 (…)', line: 'not closed' } : { closed: true, feet: site, line: 'closed' }); },
+        hostileNear: () => null,
+        digDeeper: (bot, below) => { w.world.set(below, 'air'); bot.entity.position = new Vec3(0.5, below.y, 0.5); return Promise.resolve(true); },
+    };
+    const r = await pitShelter(w.bot, ops, {}, {});
+    assert.equal(r.closed, true);
+    assert.deepEqual(builds, ['(0, 61, 0)', '(0, 60, 0)']);
+});
