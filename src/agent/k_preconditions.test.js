@@ -118,7 +118,7 @@ test('K1: every canRun is synchronous (no async function); in src/ the ...Result
         if (n.type === 'Property' && (n.key?.name === 'canRun' || n.key?.value === 'canRun')) found.push(n.value);
         for (const k of Object.keys(n)) { const v = n[k]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') walk(v); }
     })(ast);
-    assert.ok(found.length >= 2, 'the !craftRecipe and !placeHere canRun');
+    assert.ok(found.length >= 4, 'the !craftRecipe, !placeHere, !forage and !attack canRun');
     for (const f of found) assert.equal(f.async, false, `an async canRun at ${src.slice(f.start, f.start + 60)}`);
     for (const c of actionsList.filter(c => c.canRun)) assert.notEqual(c.canRun.constructor.name, 'AsyncFunction', c.name);
 
@@ -137,7 +137,7 @@ test('K1: every canRun is synchronous (no async function); in src/ the ...Result
         if (count) assert.ok(RESULT_FILES.has(rel), `...Result calls outside the allow-list (${[...RESULT_FILES]}): ${rel}`);
         assert.deepEqual(problems, [], rel);
     }
-    assert.equal(calls, 2, 'actions.js: !craftRecipe and !placeHere');
+    assert.equal(calls, 5, 'actions.js: !craftRecipe, !placeHere, !forage and !attack (2)');
 });
 
 test('K1 review 6: the static check refuses `const r = await xResult(...); if (r)`, a returned result and a let; it takes noteResult and r.<field>', () => {
@@ -152,7 +152,7 @@ test('K1 review 6: the static check refuses `const r = await xResult(...); if (r
 });
 
 /** The ...Result siblings, and the one file that may call them (the command layer). */
-const RESULT_NAMES = new Set(['craftRecipeResult', 'placeBlockResult', 'placeHereResult']);
+const RESULT_NAMES = new Set(['craftRecipeResult', 'placeBlockResult', 'placeHereResult', 'forageNearbyResult', 'attackNearestResult', 'attackEntityResult']); // K2: forage, attack
 const RESULT_FILES = new Set(['agent/commands/actions.js']);
 /**
  * A ...Result call is fine as noteResult's argument, or as the init of a const whose every other use is a property

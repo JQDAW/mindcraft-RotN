@@ -15,7 +15,7 @@ import { mayBelongToPlayer, retaliationRisk, knownBases, isHuntableAnimal, tooWe
 import { threatOf } from '../../../packages/rotn-data/index.js';
 import { parseStandOn } from '../library/stand_on.js';
 import { placeHereResult, placeHereRefusal } from '../library/escape.js';
-import { craftRecipeCanRun, noteResult } from './preconditions.js';
+import { craftRecipeCanRun, noteResult, attackCanRun, attackTexts, forageCanRun } from './preconditions.js';
 import { sightRange, rangeText, nearestOfKind, noteSearchFind, noteSearchMiss, missText, isAnimalKind } from '../library/entity_search.js';
 
 /** Soak 14 (F2): the least a model's collect gets before dusk (it ends by the night routine otherwise). */
@@ -616,8 +616,10 @@ export const actionsList = [
         // G4 #5: wild food before hunting (rotn-data forageFood; library/foraging.js).
         name: '!forage',
         description: 'Gather ripe wild food near you: picks wildberry bushes (right-click; they regrow), breaks ripe wild herbs and HarvestCraft gardens, picks the food up. Never a bare bush, an unripe herb, hawthorn, poison ivy or thorns, nor a crop near fences, farmland, chests or houses (it may be a player\'s).',
-        perform: runAsAction(async (agent) => {
-            await skills.forageNearby(agent.bot);
+        // Round 17 K2: not again within 24 blocks of a spot where a forage found nothing in the last 10 min (the model only).
+        canRun: (agent, context) => forageCanRun(agent, context),
+        perform: runAsAction(async (agent, context) => {
+            noteResult(context, await skills.forageNearbyResult(agent.bot));
         })
     },
     {
@@ -684,6 +686,8 @@ export const actionsList = [
         name: '!attack',
         description: 'Attack and kill the nearest entity of a given type.',
         params: {'type': { type: 'string', description: 'The type of entity to attack.'}},
+        // Round 17 K2: the refusals below, and none within reach (one in sight: how far), before anything running is stopped.
+        canRun: (agent, type, context) => attackCanRun(agent, type, context),
         perform: runAsAction(async (agent, type, context) => {
             // A mob that only fights back is not attacked unless it hurt the bot (#226 review: the
             // model attacked a grove sprite; rotn-data marks it ignore-unless-provoked).
@@ -695,15 +699,21 @@ export const actionsList = [
             const never = mob ? threatFor(mob)?.provoked : null;
             if (mob && never?.fightBack === false) {
                 if (!giver) {
-                    skills.log(agent.bot, `Not attacking ${type}: it must never be fought (it hits for ${never.damage}${never.health ? ` and has ${never.health} health` : ''}${never.callsForHelp ? ', and others join in' : ''}). Get away from it instead.`);
+                    skills.log(agent.bot, attackTexts.neverFight(type, never));
                     return;
                 }
                 skills.log(agent.bot, `Warning: ${giver} asked for it, so attacking ${type}, which is never fought otherwise (it hits for ${never.damage}${never.health ? ` and has ${never.health} health` : ''}).`);
             }
+            // #702 round 2 review 1: an exploding mob (the creeper) for the model, here too: canRun is skipped during an
+            // escape climb (and when it throws). A task giver keeps the override.
+            if (mob && threatFor(mob)?.explodes && !giver) {
+                skills.log(agent.bot, attackTexts.explodes(type));
+                return;
+            }
             // Soak 2: at food 4 or lower Hunger Overhaul's weakness leaves the bot unable to hurt an
             // animal; the chase only burns the last hunger (food 0 kills on this pack).
             if (mob && isHuntableAnimal(mob) && tooWeakToHunt(agent.bot) && !hurtBy(agent.bot, mob)) {
-                skills.log(agent.bot, `Not hunting ${type}: your food is ${agent.bot.food}, and at ${HUNT_MIN_FOOD} or lower you are too weak to hurt it (weakness). Eat anything you hold, or !forage nearby; food 0 kills you at once on this pack.`);
+                skills.log(agent.bot, attackTexts.tooWeak(type, agent.bot.food));
                 return;
             }
             // Soak 5 (#500 follow-up 2): no hunt with no weapon (the model chased a sow bare-handed
@@ -713,13 +723,13 @@ export const actionsList = [
             // from it); a giver may still override.
             if (mob && isHuntableAnimal(mob) && !hasWeapon(agent.bot)) {
                 if (!giver) {
-                    skills.log(agent.bot, `Not hunting ${type}: you hold no weapon. Forage for food first (!forage); make a weapon (a wooden club from 2 logs, no table: !craftRecipe("spartanweaponry:club_wood", 1)) before you hunt.`);
+                    skills.log(agent.bot, attackTexts.noWeapon(type));
                     return;
                 }
                 skills.log(agent.bot, `Warning: ${giver} asked for it, so hunting ${type} with no weapon.`);
             }
             if (mob && threatFor(mob)?.reaction === 'ignore-unless-provoked' && !hurtBy(agent.bot, mob) && !(giver && never?.fightBack === false)) {
-                skills.log(agent.bot, `Not attacking ${type}: it attacks only when hurt, and it has not hurt you. Leave it alone; if it attacks you, the bot defends itself.`);
+                skills.log(agent.bot, attackTexts.provokedOnly(type));
                 return;
             }
             // G4 #5 (the lead's hard rule for the live server): never an animal that may belong to a
@@ -769,10 +779,10 @@ export const actionsList = [
                 }
                 // Soak 16 (F5): the herd rule again during the chase (not after a giver's override).
                 const overridden = free === riskyOne && !!giver;
-                await skills.attackEntity(agent.bot, free, true, overridden ? {} : { stillAllowed: (b, e) => retaliationRisk(b, e, { weapon: b.heldItem ?? null }) });
+                noteResult(context, await skills.attackEntityResult(agent.bot, free, true, overridden ? {} : { stillAllowed: (b, e) => retaliationRisk(b, e, { weapon: b.heldItem ?? null }) }));
                 return;
             }
-            await skills.attackNearest(agent.bot, type, true);
+            noteResult(context, await skills.attackNearestResult(agent.bot, type, true));
         })
     },
     {

@@ -192,7 +192,8 @@ test('#697 review 1 through the collect: tall grass for tinder whose break gives
     const lines = [];
     t.mock.method(console, 'log', (...a) => lines.push(a.join(' ')));
     t.mock.method(console, 'warn', () => {});
-    const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 5: ['pyrotech:tinder', 1], 6: ['pyrotech:material', 1, 12] }, pathfinder: 'teleport', timeOfDay: 1000, onDig: () => [] });
+    // #697 round 2 nit 3: a stick held before the dig (heldBeforeDig not empty): the line names only what came in.
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { 5: ['pyrotech:tinder', 1], 6: ['pyrotech:material', 1, 12], 9: ['stick', 3] }, pathfinder: 'teleport', timeOfDay: 1000, onDig: () => [] });
     w.world.set(new Vec3(1, 64, 0), 'tallgrass', 1);
     useRegistry(t, w.bot);
     w.bot.inventory.slots[5] = null; w.bot.inventory.slots[6] = null; // the armour slots only put tinder and plant fiber in the fake registry
@@ -208,7 +209,48 @@ test('#697 review 1 through the collect: tall grass for tinder whose break gives
     await skills.collectBlock(w.bot, 'pyrotech:tinder', 1, null, 64, { ...skills.COLLECT_LIMITS, freeMisses: 0, freeMissMax: 0 });
     const line = lines.find(l => l.startsWith('[collect] the drop of tallgrass at 1, 64, 0'));
     assert.match(line, /: seen after \d+ ms, picked up after \d+ ms, not pyrotech:tinder \(it gave 1 pyrotech:material:12\)$/, lines.join('\n'));
+    assert.doesNotMatch(line, /stick/, 'the stick was held before the dig');
     assert.ok(!lines.some(l => /inventory not updated yet/.test(l)));
     assert.ok(Number(line.match(/picked up after (\d+) ms/)[1]) < 800, line);
     assert.ok(Date.now() - t0 < 5000);
+});
+
+// ---- #697 round 2 nits (in K2) ----
+test('#697 round 2 nit 1: a seen drop that merged into an older item (one there before the dig) which the bot then collects, the set_slot swallowed: "server", not "gone"', async (t) => {
+    const d = drop(t, { spawnMs: 300, collectMs: null, countMs: null, goneMs: 400 }); // the new drop merges away at 400 ms
+    const old = { id: 55, name: 'item', position: new Vec3(1.5, 64, 0.5) };
+    d.bot.entities[55] = old;
+    setTimeout(() => { d.bot.emit('playerCollect', d.bot.entity, old); delete d.bot.entities[55]; }, 700);
+    let r = null;
+    awaitDrop(d.bot, BLOCK, { gained: d.gained, gave: d.gave, pickup: d.pickup, before: new Set([55]) }).then(x => { r = x; });
+    for (let k = 0; k < 400 && !r; k++) { t.mock.timers.tick(10); await flush(); await flush(); }
+    assert.equal(r.outcome, 'server', r.line);
+    assert.match(r.line, /: seen after 3\d\d ms, picked up by the server \(its collect after 7\d\d ms\), inventory not updated yet$/, r.line);
+});
+
+test('#697 round 2 nit 2: through the collect, an item lying in the cell before the dig is not this drop (the snapshot is passed): no drop came, "none", not "seen after 0 ms"', async (t) => {
+    const lines = [];
+    t.mock.method(console, 'log', (...a) => lines.push(a.join(' ')));
+    t.mock.method(console, 'warn', () => {});
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '1,64,0': 'pyrotech_compat:rock_igneous' }, slots: { 5: ['pyrotech_compat:rock_igneous', 1] }, pathfinder: 'teleport', timeOfDay: 1000, onDig: () => [] });
+    useRegistry(t, w.bot);
+    w.bot.inventory.slots[5] = null;
+    // An older drop in the cell, on a ledge the pickup walk does not reach (itemOnGround false: in the air).
+    w.addEntity({ name: 'item', type: 'object', position: new Vec3(1.5, 64.9, 0.5) });
+    await skills.collectBlock(w.bot, 'pyrotech:rock', 1);
+    const line = lines.find(l => l.startsWith('[collect] the drop of pyrotech_compat:rock_igneous at 1, 64, 0'));
+    assert.match(line ?? '', /: none after \d+ ms$/, lines.join('\n'));
+    assert.ok(!lines.some(l => /seen after 0 ms/.test(l)));
+});
+
+test('#702 review 5: the bot collects an older item while the drop it saw is still on the ground: "left", not "server"', async (t) => {
+    const d = drop(t, { spawnMs: 300, collectMs: null, countMs: null }); // the seen drop stays
+    const old = { id: 55, name: 'item', position: new Vec3(1.5, 64, 0.5) };
+    d.bot.entities[55] = old;
+    setTimeout(() => { d.bot.emit('playerCollect', d.bot.entity, old); delete d.bot.entities[55]; }, 700);
+    let r = null;
+    awaitDrop(d.bot, BLOCK, { gained: d.gained, gave: d.gave, pickup: d.pickup, before: new Set([55]) }).then(x => { r = x; });
+    for (let k = 0; k < 400 && !r; k++) { t.mock.timers.tick(10); await flush(); await flush(); }
+    assert.equal(r.outcome, 'left', r.line);
+    assert.match(r.line, /: seen after 3\d\d ms, not picked up \(still on the ground after /, r.line);
 });

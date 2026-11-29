@@ -1,0 +1,62 @@
+## test-server.sh up attempt 1 (2026-11-28 23:25 UTC): failed before creating anything
+[test-server 23:25:12] plan: cpx42 in nbg1 at EUR 0.1381/h gross; worst case (TTL 4h, sweeper deletes it) ~5 billed hours, EUR 0.69 plus Primary IPv4
+[test-server 23:25:12] creating mcr-test-20261128-232506: delete-after 2026-11-29T03:25:12Z (TTL 4h)
+hcloud: Primary IP limit exceeded (resource_limit_exceeded, 4d7ea570507abb8e8e4a0bf0e153d8e9)
+[test-server 23:25:13] EXIT trap: tearing down mcr-test-20261128-232506
+[test-server 23:25:13] deleting batch mcr-test-20261128-232506 (selector purpose=mindcraft-rotn-test,batch=mcr-test-20261128-232506)
+[test-server 23:25:14] verified gone: server, Primary IPv4 and SSH key of mcr-test-20261128-232506
+
+## test-server.sh up attempt 2 (2026-11-28 23:25 UTC): the same failure
+[test-server 23:25:36] plan: cpx42 in nbg1 at EUR 0.1381/h gross; worst case (TTL 4h, sweeper deletes it) ~5 billed hours, EUR 0.69 plus Primary IPv4
+[test-server 23:25:36] creating mcr-test-20261128-232530: delete-after 2026-11-29T03:25:36Z (TTL 4h)
+hcloud: Primary IP limit exceeded (resource_limit_exceeded, 20f7706a7313dc00b0376640722b8248)
+[test-server 23:25:37] EXIT trap: tearing down mcr-test-20261128-232530
+[test-server 23:25:37] deleting batch mcr-test-20261128-232530 (selector purpose=mindcraft-rotn-test,batch=mcr-test-20261128-232530)
+[test-server 23:25:38] verified gone: server, Primary IPv4 and SSH key of mcr-test-20261128-232530
+
+## (the human fixed the Hetzner account's Primary IP limit; the lead's go to retry came at about 00:25 UTC)
+
+## test-server.sh up --yes --seed 1880465901402976865 --ttl-hours 4 --allow-from <ip>/32 --allow-from <ip>/32 (2026-11-29 00:26-00:29 UTC)
+[test-server 00:26:18] sweeper OK (via cadence): cadence of 3 dispatch runs on develop in the last 50 min, gaps 15.5, 14.5 min, newest 46205508453 10.7 min ago
+[test-server 00:26:18] plan: cpx42 in nbg1 at EUR 0.1381/h gross; worst case (TTL 4h, sweeper deletes it) ~5 billed hours, EUR 0.69 plus Primary IPv4
+[test-server 00:26:18] creating mcr-test-20261129-002612: delete-after 2026-11-29T04:26:18Z (TTL 4h)
+Server <server-id> created
+[test-server 00:26:24] server mcr-test-20261129-002612 is at <ip>
+[test-server 00:26:24] waiting for SSH and the build (up to 120 min)
+[test-server 00:26:34] phase: unreachable
+[test-server 00:26:50] phase: booting:running
+[test-server 00:27:06] phase: starting
+[test-server 00:28:54] phase: ready
+[test-server 00:28:54] mod-director: pinned mods/esmtweaks-1.12.2-0.4.5.jar sha256 b57590bfb8d0fcb343af837a818efd8e4bcf7d6cea9a74e73da188e98235f933 OK
+[test-server 00:28:54] mod-director: OK: 1 pinned download(s) match; 337 jars of the pinned zip match; 0 extra mod(s)
+status-ping {"version":"1.12.2","protocol":340,"modinfoType":"FML","modCount":346,"forge":"14.23.5.2860","jeid":"2.2.2","playersOnline":0,"playersMax":10}
+[test-server 00:28:55] READY: mcr-test-20261129-002612 at <ip>:25565 (delete-after 2026-11-29T04:26:18Z); state in <local>/.mindcraft-rotn/test-server/active/mcr-test-20261129-002612
+
+## test-server.sh starts (right after up): not run this time; the run's own step-7 check reads it (run.log: "started once")
+
+## test-server.sh log 200000 since-start (after the run, 02:35), header
+##rotn-test since-start files=latest.log found=1 lines=21272 over=0 nonempty=21264
+
+## test-server.sh starts (after the run, before down)
+starts=1 files=1
+
+## test-server.sh console save-all flush (02:36:06)
+[02:36:06] [Server thread/INFO] [net.minecraft.server.dedicated.DedicatedServer]: Flushing completed
+[02:36:06] [Server thread/INFO] [net.minecraft.server.dedicated.DedicatedServer]: Saved the world
+
+## the seed and world spawn, read offline from the fetched world/level.dat (Data.RandomSeed, SpawnX/Y/Z)
+RandomSeed 1880465901402976865 spawn -48 66 -64
+
+## server.properties (fetched after the run): spawn protection
+spawn-protection=0
+
+## test-server.sh down --yes
+[test-server 02:36:30] deleting batch mcr-test-20261129-002612 (selector purpose=mindcraft-rotn-test,batch=mcr-test-20261129-002612)
+[test-server 02:36:40] batch mcr-test-20261129-002612: ran 130 min, billed ~3h, est. EUR 0.4143 (excl. IPv4)
+[test-server 02:36:40] verified gone: server, Primary IPv4 and SSH key of mcr-test-20261129-002612
+
+## Hetzner counts after down (hcloud <resource> list -o noheader | grep -c .)
+2026-11-29T02:36:45Z
+server 0
+primary-ip 0
+ssh-key 2

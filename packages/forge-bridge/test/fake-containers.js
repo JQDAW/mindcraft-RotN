@@ -44,6 +44,7 @@
 // This is a model, not a server: the live probe batch is still the proof.
 
 import { encodeOpenGui } from '../src/channels.js';
+import { respawnPacket } from './fake-forge-server.js';
 
 const DEFAULT_MAX_STACK = 64;
 const TICK_MS = 50;
@@ -168,6 +169,8 @@ export function attachFakeContainers(client, opts) {
         thrown: [], // stacks a slot -999 click threw out of the cursor ({ windowId, id, count, meta }; soak 18)
         sent: inv.map(copy), // tickModel: window 0 as the client was last sent it (inventoryItemStacks)
         unsent: [], // tickModel: { slot, item } recorded as sent by an accepted click's detectAndSendChanges, not sent
+        respawns: 0, // respawn packets sent (respawnAfterDeath, changeDimension; soak 20)
+        heldLog: [], // every held_item_slot from the client: { slot, respawns } (respawns sent before it)
     };
     // tickModel: Container.detectAndSendChanges for window 0 (slot 0, the crafting result, is never sent).
     function detectAndSendChanges(quantityOnly = false) {
@@ -346,7 +349,7 @@ export function attachFakeContainers(client, opts) {
         if (state.pending && p.windowId === state.pending.windowId && p.action === state.pending.action) state.pending = null; // processConfirmTransaction does not read 'accepted'
     });
 
-    client.on('held_item_slot', (p) => { state.held = p.slotId; });
+    client.on('held_item_slot', (p) => { state.held = p.slotId; state.heldLog.push({ slot: p.slotId, respawns: state.respawns }); });
 
     // EntityPlayerMP.closeContainer (oq.r) on the open container, the table or the chest; false when none is open.
     function closeOpenContainer() {
@@ -574,6 +577,42 @@ export function attachFakeContainers(client, opts) {
         },
         /** The server's window 0 and cursor ({ slots: [...46], cursor }), copies. */
         serverView() { return { slots: inv.map(copy), cursor: copy(state.cursor) }; },
+        /**
+         * A death's respawn as Forge 14.23.5.2860 sends it (soak 20; javap on the binpatched pl and oq):
+         * PlayerList.recreatePlayerEntity makes a new player, whose inventory is empty and whose held slot is 0
+         * (copyFrom copies neither without keepInventory). PlayerEvent.Clone (copyFrom's end) puts back what the
+         * mods kept: Corpse Complex the main hand, off hand and armour at their old indexes, lifescroll the scroll
+         * at index 0 (`keep`, window slots). Then SPacketRespawn, the position, and j_
+         * (addSelfToInternalCraftingInventory): the whole window 0 and the cursor. No held_item_slot is sent.
+         */
+        respawnAfterDeath({ keep = {}, position = { x: 8.5, y: 65, z: 6.5 } } = {}) {
+            for (let s = 0; s < inv.length; s++) inv[s] = null;
+            for (const [slot, st] of Object.entries(keep)) inv[Number(slot)] = stack(st.id, st.count, st.meta ?? 0);
+            state.cursor = null;
+            state.pending = null;
+            state.held = 0;
+            state.respawns++;
+            client.write('respawn', respawnPacket(0));
+            client.write('position', { ...position, yaw: 0, pitch: 0, flags: 0, teleportId: 100 + state.respawns });
+            client.write('window_items', { windowId: 0, items: windowItems(0) });
+            client.write('set_slot', { windowId: -1, slot: -1, item: toWire(state.cursor) });
+            sentAll();
+            health();
+        },
+        /**
+         * A dimension change (PlayerList.transferPlayerToDimension): the same player, so the inventory and the held
+         * slot stay. SPacketRespawn, the position, then syncPlayerInventory (pl.g, bytecode 173): window 0, the
+         * health, and held_item_slot from currentItem.
+         */
+        changeDimension(dimension, { position = { x: 8.5, y: 65, z: 6.5 } } = {}) {
+            state.respawns++;
+            client.write('respawn', respawnPacket(dimension));
+            client.write('position', { ...position, yaw: 0, pitch: 0, flags: 0, teleportId: 100 + state.respawns });
+            client.write('window_items', { windowId: 0, items: windowItems(0) });
+            sentAll();
+            health();
+            client.write('held_item_slot', { slot: state.held });
+        },
         /** Move RotN's crafting table (a setblock of minecraft:crafting_table). */
         setTable(pos) { state.table = pos ? { ...pos } : null; },
     };
