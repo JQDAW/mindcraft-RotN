@@ -32,6 +32,7 @@ import { planPath, placeBlock, log, craftRecipe } from './skills.js';
 import { findItem, inventoryKey } from './rotn_names.js';
 import { dumpState } from './night.js';
 import { fail, resultOf } from './results.js';
+import * as inv from './inventory_view.js';
 import { getBlock as rotnBlock, registryName as rotnRegistryName } from '../../../packages/rotn-data/index.js';
 
 /**
@@ -540,6 +541,10 @@ export async function pillarUp(bot, item, deadline = Infinity, info = {}) {
         if (bot.entity.position.y < p.y + 1) { info.why = `the jump did not lift the feet out of the cell (y ${bot.entity.position.y.toFixed(2)} of ${p.y + 1}; the head cell is ${bot.blockAt(p.offset(0, 2, 0))?.name ?? 'unloaded'})`; return false; }
         const left = within(ESCAPE.jumpMs, deadline);
         if (left <= 0) { info.why = 'the time ran out at the top of the jump'; return false; }
+        // Soak 20 (S20c-1, plan 5b; j:291, j:489): what the place went out with, for the journal when the block does not stay.
+        const count = () => inv.view(bot).usable.filter(i => i.name === item.name).reduce((n, i) => n + (i.count ?? 0), 0);
+        info.sent = { y: bot.entity.position.y, onGround: !!bot.entity.onGround, held: bot.heldItem?.name ?? 'nothing', slot: bot.heldItem?.slot ?? null,
+            quickBar: bot.quickBarSlot ?? null, before: count(), floor: floor?.name ?? 'unloaded', floorAt: floor?.position ?? p.offset(0, -1, 0), count };
         try { await orTime(Promise.resolve(bot.placeBlock(floor, UP)), left); } catch (err) { info.placeError = err?.message ?? String(err); /* checked below: the server may confirm late */ }
     } finally {
         bot.setControlState('jump', false);
@@ -588,6 +593,16 @@ export async function placeHere(bot, type, { pillar = pillarUp, place = placeBlo
     if (await pillar(bot, item, Infinity, info)) {
         log(bot, `Placed ${type} at ${at(p)} by jumping and putting it under you: you now stand on it at ${at(feetOf(bot))}.`);
         return true;
+    }
+    // Soak 20 (S20c-1, plan 5b; j:291 log:2, j:489 crafting_table at 00:34, before any death): the journal only (the reply is
+    // unchanged): the held stack, its slot and count before and after, the block placed against, and the bot at the place.
+    const s = info.sent;
+    if (s) {
+        let after = null;
+        try { after = s.count(); } catch { after = null; }
+        console.log(`[place] the jump-and-place of ${type} at ${at(p)} did not take: held ${s.held} in slot ${s.slot ?? '?'} (hotbar ${s.quickBar ?? '?'}): ${s.before} before, ${after ?? '?'} after;`
+            + ` against ${s.floor} at ${at(s.floorAt)} (face up); the place sent at y ${s.y.toFixed(2)} (${s.onGround ? 'on the ground' : 'in the air'})`
+            + `${info.placeError ? `; the place said: ${info.placeError}` : ''}; now ${bot.blockAt(p)?.name ?? 'unloaded'} at ${at(p)}, the feet at ${at(feetOf(bot))}`);
     }
     return fail(bot, 'jump-failed', `Could not place ${type} at ${at(p)}: you are in that cell, and the jump-and-place did not take (still at ${at(feetOf(bot))})`
         + `${info.why ? `: ${info.why}` : ''}.`, p, 'placeHere');

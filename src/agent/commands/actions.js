@@ -11,11 +11,11 @@ import { nightPhase, nightRoutineActive, minutesToSunset, SHELTER_LEAD_MIN } fro
 import { deathSpotBlocked } from '../library/death_report.js';
 import * as world from '../library/world.js';
 import { threatFor, hurtBy, hasWeapon } from '../library/threats.js';
-import { mayBelongToPlayer, retaliationRisk, knownBases, isHuntableAnimal, tooWeakToHunt, HUNT_MIN_FOOD } from '../library/hunting.js';
+import { mayBelongToPlayer, retaliationRisk, knownBases, isHuntableAnimal, isAnimal, tooWeakToHunt, HUNT_MIN_FOOD } from '../library/hunting.js';
 import { threatOf } from '../../../packages/rotn-data/index.js';
 import { parseStandOn } from '../library/stand_on.js';
 import { placeHereResult, placeHereRefusal } from '../library/escape.js';
-import { craftRecipeCanRun, noteResult, attackCanRun, attackTexts, forageCanRun } from './preconditions.js';
+import { craftRecipeCanRun, noteResult, attackCanRun, attackTexts, forageCanRun, inventoryFull } from './preconditions.js';
 import { sightRange, rangeText, nearestOfKind, noteSearchFind, noteSearchMiss, missText, isAnimalKind } from '../library/entity_search.js';
 
 /** Soak 14 (F2): the least a model's collect gets before dusk (it ends by the night routine otherwise). */
@@ -728,6 +728,8 @@ export const actionsList = [
                 }
                 skills.log(agent.bot, `Warning: ${giver} asked for it, so hunting ${type} with no weapon.`);
             }
+            // Soak 20 (S20c-1, plan 5a): a hunt that runs with a full inventory (food low, or a giver's) says the meat drops.
+            if (mob && isAnimal(mob) && inventoryFull(agent.bot)) skills.log(agent.bot, attackTexts.meatWillDrop(type));
             if (mob && threatFor(mob)?.reaction === 'ignore-unless-provoked' && !hurtBy(agent.bot, mob) && !(giver && never?.fightBack === false)) {
                 skills.log(agent.bot, attackTexts.provokedOnly(type));
                 return;

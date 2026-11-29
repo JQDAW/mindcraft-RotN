@@ -75,7 +75,8 @@ test('round 17 M: an empty state gives only the lines it has; no notes, no notes
     const agent = fakeAgent(t);
     agent.agenda.stop();
     const text = buildMemory(agent, { facts: emptyFacts(), notes: '', now: 0 });
-    assert.equal(text, `${FACTS_HEAD}\nAgenda: stopped, no step chosen yet; done: none\nReserves: shelter blocks 0 of 14 (stone or cobble; 14 short; counted now, new crafts included); food held 0 points, a night needs ${nightFoodNeed({ food: 10 })} more than your bar; no pickaxe, axe or weapon`);
+    // Soak 20 (S20c-1): no pickaxe: the shelter blocks are counted as dirt, as the standing goal counts them.
+    assert.equal(text, `${FACTS_HEAD}\nAgenda: stopped, no step chosen yet; done: none\nReserves: shelter blocks 0 of 14 (dirt: no pickaxe yet; 14 short; counted now, new crafts included); food held 0 points, a night needs ${nightFoodNeed({ food: 10 })} more than your bar; no pickaxe, axe or weapon`);
     assert.equal(buildMemory({}, { notes: 'x' }), `${NOTES_HEAD} x`);
 });
 
