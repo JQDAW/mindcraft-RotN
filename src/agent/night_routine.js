@@ -2350,7 +2350,8 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                 const plan = n.backedAway || repairing ? null : ops.retreatPlan?.(bot, n.site, need.todo);
                 if (plan) {
                     n.backedAway = true;
-                    line(agent, `[night] ${why}: backing away into ${at(plan.to)} (${openText})`);
+                    console.log(`[night] ${openText} (the back-away below)`); // soak 20 (S20b): its own line, before (the line below as the tests read it)
+                    line(agent, `[night] ${why}: backing away into ${at(plan.to)}`);
                     startBackAway(agent, n, ops, plan, tolerateBody, BACK_AWAY_LABEL, 'backed away');
                     return 'night:inside';
                 }
@@ -2370,7 +2371,8 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                     line(agent, `[night] ${why}, and no way to back away: the opening is free and ${blocks} block${blocks === 1 ? '' : 's'} held: repairing first`);
                 } else if (!other && ops.burrowAway && n.nightBurrowTried !== mobKey) {
                     n.nightBurrowTried = mobKey;
-                    line(agent, `[night] ${why}, and no way to back away: burrowing away from it (a step down first; ${openText})`);
+                    console.log(`[night] ${openText} (the burrow below)`); // soak 20 (S20b): its own line, before
+                    line(agent, `[night] ${why}, and no way to back away: burrowing away from it (a step down first)`);
                     const stopAt = meleeReach(reaching.mob) + CLOSE.margin;
                     startJob(agent, n, BURROW_LABEL, () => ops.burrowAway(bot, reaching.mob, { maxSteps: CLOSE.burrowSteps, stopAt, prefer: 'down' }), (r) => {
                         const here = burrowedInto(bot, n, ops);

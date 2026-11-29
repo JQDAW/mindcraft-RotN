@@ -4685,6 +4685,8 @@ test('soak 20 (S20b, j:2700): two zombies, the nearer 2.0 blocks off beyond the 
     assert.ok(s.o.repairs.length >= 1, 'the repair ran');
     assert.equal(mobReaching(s.agent.bot), null, 'neither zombie is within its own reach');
     // The nearer one steps into the opening's reach (1.0 m): the #580 order, as before (back away, with the open cells).
+    const logs = [];
+    t.mock.method(console, 'log', (...x) => logs.push(x.join(' ')));
     const s2 = heldSetup({ weapon: true, plan: true, held: 'none' });
     const a2 = { ...a, position: new Vec3(1.5, 64, 0.5) };
     s2.agent.bot.entities = { 1: s2.agent.bot.entity, 7: a2, 8: b };
@@ -4694,7 +4696,8 @@ test('soak 20 (S20b, j:2700): two zombies, the nearer 2.0 blocks off beyond the 
     s2.o.repairBlocks = () => 24;
     await breachAt(s2);
     assert.equal(s2.o.backs, 1, s2.agent.chat.join('\n'));
-    assert.ok(s2.agent.chat.some(l => /^\[night\] health 20, and a zombie in reach at 1, 64, 0: backing away into -1, 64, 0 \(the shelter is open at 1, 64, 0; 1, 65, 0\)$/.test(l)), s2.agent.chat.join('\n'));
+    assert.ok(s2.agent.chat.includes('[night] health 20, and a zombie in reach at 1, 64, 0: backing away into -1, 64, 0'), s2.agent.chat.join('\n'));
+    assert.ok(logs.includes('[night] the shelter is open at 1, 64, 0; 1, 65, 0 (the back-away below)'), logs.join('\n'));
 });
 
 test('soak 20 (S20b, 1b): a melee mob counted in reach but out of its own reach, the opening free and blocks held: the repair first, before a back-away plan', async (t) => {
