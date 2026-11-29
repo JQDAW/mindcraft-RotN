@@ -4665,6 +4665,64 @@ test('soak 16 (E3): a shelter on the ground whose leave tries all failed: the es
     assert.ok(r.agent.chat.includes('[night] morning: climbed out of the shelter at 0, 64, 0 to 5, 64, 0 (the escape: pathfinder; dug 3, placed 0); back to work'), r.agent.chat.join('\n'));
 });
 
+// Soak 20 (S20b, plan item 1, the lead's answer 1: a and b). j:2696-2711: the burrow cell's seal at -37 was open, a zombie
+// stood 2.0 blocks away beyond it (its own melee reach is about 1.43) and a second one behind it; armed at health 20. The
+// 3-block "in reach" made the bot outmatched and dig a new column by hand (01:47:28), and both zombies came in.
+test('soak 20 (S20b, j:2700): two zombies, the nearer 2.0 blocks off beyond the open cell (out of its own reach): no back-away, the repair', async (t) => {
+    quiet(t);
+    const { mobReaching } = await import('./night_routine.js');
+    const s = heldSetup({ weapon: true, plan: true, held: 'none' });
+    const a = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) }; // 2.0 from the bot, beyond the opening
+    const b = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5) };
+    s.agent.bot.entities = { 1: s.agent.bot.entity, 7: a, 8: b };
+    s.o.meleeNear = () => [a, b];
+    s.o.mobInReach = () => a; // within the 3-block fight reach
+    s.o.mobReaches = (bot) => mobReaching(bot);
+    s.o.repairBlocks = () => 24;
+    await breachAt(s);
+    assert.equal(s.o.backs, undefined, `no back-away: ${s.agent.chat.join(' | ')}`);
+    assert.ok(!s.agent.chat.some(l => /backing away|burrowing/.test(l)), s.agent.chat.join('\n'));
+    assert.ok(s.o.repairs.length >= 1, 'the repair ran');
+    assert.equal(mobReaching(s.agent.bot), null, 'neither zombie is within its own reach');
+    // The nearer one steps into the opening's reach (1.0 m): the #580 order, as before (back away, with the open cells).
+    const logs = [];
+    t.mock.method(console, 'log', (...x) => logs.push(x.join(' ')));
+    const s2 = heldSetup({ weapon: true, plan: true, held: 'none' });
+    const a2 = { ...a, position: new Vec3(1.5, 64, 0.5) };
+    s2.agent.bot.entities = { 1: s2.agent.bot.entity, 7: a2, 8: b };
+    s2.o.meleeNear = () => [a2, b];
+    s2.o.mobInReach = () => a2;
+    s2.o.mobReaches = (bot) => mobReaching(bot);
+    s2.o.repairBlocks = () => 24;
+    await breachAt(s2);
+    assert.equal(s2.o.backs, 1, s2.agent.chat.join('\n'));
+    assert.ok(s2.agent.chat.includes('[night] health 20, and a zombie in reach at 1, 64, 0: backing away into -1, 64, 0'), s2.agent.chat.join('\n'));
+    assert.ok(logs.includes('[night] the shelter is open at 1, 64, 0; 1, 65, 0 (the back-away below)'), logs.join('\n'));
+});
+
+test('soak 20 (S20b, 1b): a melee mob counted in reach but out of its own reach, the opening free and blocks held: the repair first, before a back-away plan', async (t) => {
+    quiet(t);
+    const s = heldSetup({ weapon: true, plan: true, held: 'none' });
+    const a = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) };
+    const b = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5) };
+    s.agent.bot.entities = { 1: s.agent.bot.entity, 7: a, 8: b };
+    s.o.meleeNear = () => [a, b];
+    s.o.mobInReach = () => a; // no mobReaches: the fight reach decides who reaches (as a fake ops without it)
+    s.o.repairBlocks = () => 24;
+    await breachAt(s);
+    assert.equal(s.o.backs, undefined, s.agent.chat.join('\n'));
+    assert.ok(s.agent.chat.some(l => /^\[night\] health 20, and a zombie in reach at 2, 64, 0, out of its own reach: the opening is free and 24 blocks held: repairing first \(the shelter is open at 1, 64, 0; 1, 65, 0\)$/.test(l)), s.agent.chat.join('\n'));
+    assert.ok(s.o.repairs.length >= 1);
+    // No block held: the back-away plan, as before.
+    const n = heldSetup({ weapon: true, plan: true, held: 'none' });
+    n.agent.bot.entities = { 1: n.agent.bot.entity, 7: a, 8: b };
+    n.o.meleeNear = () => [a, b];
+    n.o.mobInReach = () => a;
+    n.o.repairBlocks = () => 0;
+    await breachAt(n);
+    assert.equal(n.o.backs, 1, n.agent.chat.join('\n'));
+});
+
 // Soak 20 (S20a, the lead's answer 3): 01:47:39-01:50:07 after the respawn, 3 tries and a hole (2.5 min of the night),
 // every cell "placed twice; now air" from the same unchanged stack, and the sites near the spawn left as ones whose block
 // does not stay. A build the server placed nothing from (buildShelter's serverRefused) is one try, and the night goes
@@ -4692,4 +4750,267 @@ test('soak 20 (S20a, #706 review 2): a build whose held stack the server places 
     assert.equal(EXPOSED_RETRIES, 4);
     assert.equal(pits, 0, 'no hole');
     assert.ok(agent.chat.some(l => l.includes(`trying a shelter again (${EXPOSED_RETRIES} of ${EXPOSED_RETRIES})`)), agent.chat.join('\n'));
+});
+
+// #706 round 2 nit 3: a refused build with a stuck cell (a hole's roof) said "…left for the night; another next", then
+// "no other site or hole for now": no "another next" when the server placed nothing from the stack.
+test('#706 round 2 nit 3: serverRefused with a stuck cell: the stuck line has no "another next"; without serverRefused it has', async (t) => {
+    quiet(t);
+    const run1 = async (extra) => {
+        const agent = fakeAgent({ t: NIGHT });
+        const o = ops();
+        o.buildShelter = () => Promise.resolve({ closed: false, feet: SITE, placed: 0, line: 'not closed', stuck: [SITE.offset(0, 2, 0)], ...extra });
+        o.digPit = () => Promise.resolve(null);
+        nightTick(agent, { now: RETRY_MS + 1, ops: o });
+        await settle(agent);
+        return agent.chat;
+    };
+    const refused = await run1({ serverRefused: 'the server placed nothing from the dirt in slot 37 (…)' });
+    assert.ok(refused.includes('[night] the block at 0, 66, 0 does not stay: that site is left for the night'), refused.join('\n'));
+    const usual = await run1({});
+    assert.ok(usual.includes('[night] the block at 0, 66, 0 does not stay: that site is left for the night; another next'), usual.join('\n'));
+});
+
+// #708 review 4: a mob whose reach is not known may hit from farther than the 0.6-width reach; hurt recently (not by
+// the world) while none is within its own reach, the nearest within the 3-block fight reach counts as reaching.
+test('#708 review 4: mobReaching after a recent melee hurt counts a melee mob within 3 blocks; a fall or no hurt does not', async (t) => {
+    quiet(t);
+    const { mobReaching } = await import('./night_routine.js');
+    const agent = fakeAgent({ t: NIGHT });
+    const bot = agent.bot;
+    const z = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) }; // 2.0 off
+    bot.entities = { 1: bot.entity, 7: z };
+    bot.food = 20;
+    assert.equal(mobReaching(bot), null, 'no hurt: out of its own reach');
+    Object.assign(bot, { lastDamageTime: Date.now(), lastDamageTaken: 3, lastDamageCause: null });
+    assert.equal(mobReaching(bot), z, 'hurt just now: within the fight reach counts');
+    bot.lastDamageCause = 'fall';
+    assert.equal(mobReaching(bot), null, 'a fall is not a hit');
+    Object.assign(bot, { lastDamageCause: null, lastDamageTime: Date.now() - 4000 });
+    assert.equal(mobReaching(bot), null, 'older than PROVOKED_MS');
+});
+
+test('#708 review 4: the j:2700 scene after a recent melee hurt: the escape (back away), not the repair first', async (t) => {
+    quiet(t);
+    const { mobReaching } = await import('./night_routine.js');
+    const s = heldSetup({ weapon: true, plan: true, held: 'none' });
+    const a = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) };
+    const b = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5) };
+    s.agent.bot.entities = { 1: s.agent.bot.entity, 7: a, 8: b };
+    s.o.meleeNear = () => [a, b];
+    s.o.mobInReach = () => a;
+    s.o.mobReaches = (bot) => mobReaching(bot);
+    s.o.repairBlocks = () => 24;
+    Object.assign(s.agent.bot, { food: 20, lastDamageTaken: 3, lastDamageCause: null });
+    nightTick(s.agent, { now: 0, ops: s.o });
+    await settle(s.agent);
+    s.o.open = s.opening;
+    s.agent.bot.lastDamageTime = Date.now(); // hit just before the breach is checked
+    nightTick(s.agent, { now: 1, ops: s.o });
+    nightTick(s.agent, { now: CHECK_MS + 1, ops: s.o });
+    await settle(s.agent);
+    assert.equal(s.o.backs, 1, s.agent.chat.join('\n'));
+    assert.ok(!s.agent.chat.some(l => /repairing first/.test(l)), s.agent.chat.join('\n'));
+});
+
+// #708 review 3: (a) told apart from (b): with no block held (b) cannot run; the real reach alone keeps the bot in.
+test('#708 review 3: the j:2700 scene with no block held: no back-away by (a) alone (the reach); without mobReaches it backs away', async (t) => {
+    quiet(t);
+    const { mobReaching } = await import('./night_routine.js');
+    const setup = (withReach) => {
+        const s = heldSetup({ weapon: true, plan: true, held: 'none' });
+        const a = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) };
+        const b = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5) };
+        s.agent.bot.entities = { 1: s.agent.bot.entity, 7: a, 8: b };
+        s.o.meleeNear = () => [a, b];
+        s.o.mobInReach = () => a;
+        if (withReach) s.o.mobReaches = (bot) => mobReaching(bot);
+        s.o.repairBlocks = () => 0;
+        return s;
+    };
+    const real = setup(true);
+    await breachAt(real);
+    assert.equal(real.o.backs, undefined, real.agent.chat.join('\n'));
+    const old = setup(false);
+    await breachAt(old);
+    assert.equal(old.o.backs, 1, 'the 3-block reach (develop) backs away');
+});
+
+// #708 review 1 and 6: the [hands] line at the back-away and the burrow; the burrow's open-cells line.
+test('#708 review 1, 6: the hands are logged at the back-away and at the burrow, with the open cells before each', async (t) => {
+    quiet(t);
+    const logs = [];
+    t.mock.method(console, 'log', (...x) => logs.push(x.join(' ')));
+    const { mobReaching } = await import('./night_routine.js');
+    const s = heldSetup({ weapon: true, plan: true, held: 'none' });
+    const a = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
+    const b = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5) };
+    s.agent.bot.entities = { 1: s.agent.bot.entity, 7: a, 8: b };
+    s.agent.bot.heldItem = { name: 'dirt', count: 24 };
+    s.agent.bot.inventory = { ...(s.agent.bot.inventory ?? {}), slots: Object.assign(new Array(46).fill(null), { 45: { name: 'stone_pickaxe', count: 1 } }) };
+    s.o.meleeNear = () => [a, b];
+    s.o.mobInReach = () => a;
+    s.o.mobReaches = (bot) => mobReaching(bot);
+    s.o.repairBlocks = () => 24;
+    await breachAt(s);
+    assert.ok(logs.includes('[hands] at the back-away: main hand 24 dirt, off hand 1 stone_pickaxe'), logs.join('\n'));
+    // No back-away plan: the burrow, with its open-cells and hands lines first.
+    const logs2 = [];
+    t.mock.method(console, 'log', (...x) => logs2.push(x.join(' ')));
+    const u = heldSetup({ weapon: true, plan: false, held: 'none' });
+    u.agent.bot.entities = { 1: u.agent.bot.entity, 7: a, 8: b };
+    u.o.meleeNear = () => [a, b];
+    u.o.mobInReach = () => a;
+    u.o.mobReaches = (bot) => mobReaching(bot);
+    u.o.repairBlocks = () => 0;
+    u.o.burrowAway = () => Promise.resolve({ steps: 0, stopped: 'cornered', why: 'no step' });
+    await breachAt(u);
+    const at = logs2.indexOf('[night] the shelter is open at 1, 64, 0; 1, 65, 0 (the burrow below)');
+    assert.ok(at >= 0, logs2.join('\n'));
+    // #708 round 2 review 1: logged inside the job (after the action boundary's handsBefore), so after the burrow line.
+    assert.ok(logs2.slice(at + 1).some(l => /^\[hands\] at the burrow: main hand /.test(l)), logs2.join('\n'));
+    assert.ok(u.agent.chat.some(l => /burrowing away from it \(a step down first\)$/.test(l)), u.agent.chat.join('\n'));
+});
+
+// #708 round 2 review 2: only a hit a mob may have done counts as "hurt just now" (fire, lava, poison, wither and drowning
+// ticks did count before).
+test('#708 round 2 review 2, round 4: hurtRecently counts a mob-like hit only (2 or more; not in lava or out of air); burning, poisoned or withered still counts', async () => {
+    const { hurtRecently } = await import('./library/threats.js');
+    const blocks = {};
+    const base = () => ({ food: 20, lastDamageTime: Date.now(), lastDamageTaken: 3, lastDamageCause: null, oxygenLevel: 20,
+        entity: { position: new Vec3(0.5, 64, 0.5), metadata: [0], effects: {} }, blockAt: (p) => ({ name: blocks[`${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`] ?? 'air' }) });
+    assert.equal(hurtRecently(base()), true, 'a zombie\'s 3');
+    assert.equal(hurtRecently({ ...base(), lastDamageTaken: 1 }), false, 'a tick of 1');
+    // #708 round 4 review 1 (the lead): a fire zombie's or a cave spider's hit sets these states; the hit still counts.
+    const fire = base(); fire.entity.metadata = [0x01];
+    assert.equal(hurtRecently(fire), true, 'on fire: a fire zombie\'s hit');
+    const poison = base(); poison.entity.effects = { 19: { id: 19, amplifier: 0 } };
+    assert.equal(hurtRecently(poison), true, 'poisoned: a cave spider\'s hit');
+    const wither = base(); wither.entity.effects = { 20: { id: 20, amplifier: 0 } };
+    assert.equal(hurtRecently(wither), true, 'withered');
+    assert.equal(hurtRecently({ ...base(), oxygenLevel: 0 }), false, 'drowning');
+    blocks['0,64,0'] = 'lava';
+    assert.equal(hurtRecently(base()), false, 'in lava');
+    delete blocks['0,64,0'];
+    assert.equal(hurtRecently({ ...base(), lastDamageCause: 'fall' }), false, 'a fall (as before)');
+});
+
+// #708 round 2 review 3: a repair stopped on a hit is remembered (bot.rotnRepairHitAt) and counts for REPAIR_HIT.ms,
+// longer than PROVOKED_MS (the next tick may come after handsAfter's 4 s).
+test('#708 round 2 review 3: the repair\'s hit abort is remembered; mobReaching counts a melee mob within 3 blocks for REPAIR_HIT.ms', async (t) => {
+    quiet(t);
+    const { mobReaching, REPAIR_HIT } = await import('./night_routine.js');
+    assert.equal(REPAIR_HIT.ms, 10_000);
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
+    const s = heldSetup({ plan: false, held: 'none' });
+    await recordDamage(s.agent.bot); // #708 round 4: a real damage record
+    s.o.mobInReach = () => zombie;
+    s.o.repairBlocks = () => 4;
+    s.o.buildShelter = (bot, opts = {}) => {
+        if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
+        hitTo(bot, 14); // a zombie's hit of 6
+        const why = opts.abort();
+        return Promise.resolve({ closed: false, feet: opts.site, placed: 0, line: 'Shelter is not closed', aborted: why });
+    };
+    s.o.burrowAway = () => Promise.resolve({ steps: 0, stopped: 'cornered' });
+    await breachAt(s);
+    const bot = s.agent.bot;
+    assert.ok(Number.isFinite(bot.rotnRepairHitAt) && Date.now() - bot.rotnRepairHitAt < 1000, 'remembered at the abort');
+    const far = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) }; // 2.0 off: out of its own reach
+    bot.entities = { 1: bot.entity, 8: far };
+    bot.lastDamageTime = Date.now() - 5000; // older than PROVOKED_MS
+    bot.rotnRepairHitAt = Date.now() - 5000;
+    assert.equal(mobReaching(bot), far, 'the repair\'s hit 5 s ago still counts');
+    bot.rotnRepairHitAt = Date.now() - REPAIR_HIT.ms - 1;
+    assert.equal(mobReaching(bot), null, 'past REPAIR_HIT.ms');
+});
+
+// #708 round 4 review 1 (the lead): the repair's abort stops on any mob-like hit since the repair started (damage_record's
+// lastMobHitAt), however long before the check, also while burning or poisoned (a fire zombie, a cave spider); a 1-point
+// tick alone does not. With a real damage record (bindDamageRecord on the fake bot's events).
+async function recordDamage(bot) {
+    const { bindDamageRecord } = await import('./damage_record.js');
+    const em = new EventEmitter();
+    bot.on = em.on.bind(em);
+    bot.emit = em.emit.bind(em);
+    bot.health ??= 20;
+    bot.food ??= 20;
+    bindDamageRecord(bot);
+}
+const hitTo = (bot, health) => { bot.health = health; bot.emit('health'); };
+async function repairAbort(t, hurt, { advanceMs = 0 } = {}) {
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
+    const s = heldSetup({ plan: false, held: 'none' });
+    await recordDamage(s.agent.bot);
+    s.o.mobInReach = () => zombie;
+    s.o.repairBlocks = () => 4;
+    const aborts = [];
+    s.o.buildShelter = (bot, opts = {}) => {
+        if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
+        hurt(bot);
+        if (advanceMs) t.mock.timers.tick(advanceMs);
+        aborts.push(opts.abort());
+        return Promise.resolve({ closed: true, feet: opts.site, placed: 1, line: 'Shelter closed' });
+    };
+    await breachAt(s);
+    return { aborts, at: s.agent.bot.rotnRepairHitAt };
+}
+
+test('#708 round 4 review 1: a mob hit 4 s before the repair\'s check still stops it (any hit since the start, not only the last 3 s)', async (t) => {
+    quiet(t);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const r = await repairAbort(t, (bot) => hitTo(bot, 14), { advanceMs: 4000 });
+    assert.deepEqual(r.aborts, ['hit by a zombie']);
+    assert.ok(Number.isFinite(r.at), 'remembered');
+});
+
+test('#708 round 4 review 1: a hit of 6 while burning or poisoned stops the repair; a 1-point tick alone does not', async (t) => {
+    quiet(t);
+    const burning = await repairAbort(t, (bot) => { bot.entity.metadata = [0x01]; hitTo(bot, 14); });
+    assert.deepEqual(burning.aborts, ['hit by a zombie'], 'a fire zombie\'s hit');
+    const poisoned = await repairAbort(t, (bot) => { bot.entity.effects = { 19: { id: 19, amplifier: 0 } }; hitTo(bot, 14); });
+    assert.deepEqual(poisoned.aborts, ['hit by a zombie'], 'a cave spider\'s hit');
+    const tick = await repairAbort(t, (bot) => hitTo(bot, 19));
+    assert.deepEqual(tick.aborts, [null], 'a 1-point tick: the repair goes on');
+    assert.equal(tick.at, undefined, 'not remembered');
+    // No damage record at all (a plain fake): a drop stops it as before, but nothing is remembered.
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
+    const s = heldSetup({ plan: false, held: 'none' });
+    s.o.mobInReach = () => zombie;
+    s.o.repairBlocks = () => 4;
+    const aborts = [];
+    s.o.buildShelter = (bot, opts = {}) => {
+        if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
+        bot.health = 14;
+        aborts.push(opts.abort());
+        return Promise.resolve({ closed: true, feet: opts.site, placed: 1, line: 'Shelter closed' });
+    };
+    await breachAt(s);
+    assert.deepEqual(aborts, ['hit by a zombie']);
+    assert.equal(s.agent.bot.rotnRepairHitAt, undefined);
+});
+
+test('#708 round 4 review 1: soak 11 (A1) with a real damage record: the repair stops when the zombie in reach hits; the next tick decides again', async (t) => {
+    quiet(t);
+    const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
+    const s = heldSetup({ plan: false, held: 'none' });
+    await recordDamage(s.agent.bot);
+    s.o.mobInReach = () => zombie;
+    s.o.repairBlocks = () => 4;
+    const aborts = [];
+    s.o.buildShelter = (bot, opts = {}) => {
+        s.o.builds.push(opts.site ?? null);
+        if (!opts.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
+        s.o.repairs.push({ site: opts.site, skip: [] });
+        aborts.push(opts.abort());
+        hitTo(bot, 14);
+        const why = opts.abort();
+        aborts.push(why);
+        return Promise.resolve({ closed: false, feet: opts.site, placed: 0, line: 'Shelter is not closed', aborted: why });
+    };
+    s.o.burrowAway = () => Promise.resolve({ steps: 1, site: SITE.offset(0, -2, 0), stopped: 'far' });
+    await breachAt(s);
+    assert.deepEqual(aborts, [null, 'hit by a zombie']);
+    assert.ok(Number.isFinite(s.agent.bot.lastDamageTime) && s.agent.bot.lastDamageTime > 0, 'a real lastDamageTime');
+    assert.ok(s.agent.chat.includes('[night] the repair stopped: hit by a zombie; deciding again'), s.agent.chat.join('\n'));
 });

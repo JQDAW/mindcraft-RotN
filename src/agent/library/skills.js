@@ -106,6 +106,36 @@ export async function offHandToolBack(bot) {
     }
 }
 /**
+ * Soak 20 (S20b, plan 5c): a night dig (the burrow's, the back-away's) takes the off-hand pickaxe out (offHandToolBack),
+ * and only the job's end re-armed it; the 01:47:34 death came mid back-away, with the stone pickaxe in the inventory, and
+ * lost it (Corpse Complex keeps only the main hand and the off hand). The pickaxe that was in the off hand when fn
+ * started goes back there as soon as fn ends, also when it throws: once per dig loop (the caller's), not after each dig.
+ * #708 review 2: only when the off hand is empty or holds the stack that was in the main hand (offHandToolBack's swap
+ * with a full inventory); a shield or food put there since stays. One "[hands]" line when it moved.
+ */
+export async function withOffHandPickaxe(bot, fn) {
+    const off = inv.offHand(bot);
+    const name = off && isPickaxeItem(off) ? off.name : null;
+    const mainBefore = bot.heldItem ?? null;
+    try {
+        return await fn();
+    } finally {
+        const now = inv.offHand(bot);
+        // #708 round 2 review 4: what the off hand holds now against the main hand's stack before, by inv.sameStack (name,
+        // metadata, NBT). The pickaxe itself by its name: a dig changes a 1.12 tool's metadata (its damage).
+        if (name && now?.name !== name && (!now || inv.sameStack(now, mainBefore))) {
+            // #708 nit 5: through the inventory view (slots 9-44, the main hand's hotbar slot among them).
+            const it = inv.view(bot).usable.find(i => i.name === name);
+            if (it) {
+                try {
+                    await bot.equip(it, 'off-hand');
+                    console.log(`[hands] the ${name} back in the off hand after the night dig (a death keeps the off hand)`);
+                } catch (err) { console.warn(`[hands] the ${name} could not go back into the off hand (${err?.message ?? err})`); }
+            }
+        }
+    }
+}
+/**
  * #657 review 1: what rearmWeapon would do now, without a click: {moves: [{item, dest, what}], ok}, from its own
  * branches (the pickaxe to the off hand and the weapon to the main hand from the stone pickaxe on; with no pickaxe the
  * weapon in the off hand; a shield in the off hand stays; WEAPON_HAND.offHand). rearmWeapon carries out exactly these

@@ -12,6 +12,7 @@
 import { offHandToolBack, rearmWeapon, rearmNeeds, isPickaxeItem } from './skills.js';
 import { clearCursor, returnGrid } from './inventory_sync.js';
 import * as inv from './inventory_view.js';
+import { BACK_AWAY_LABEL, POCKET_LABEL, BURROW_LABEL } from './night.js';
 import { SETTLE_MS } from './death_report.js';
 import { usesLeft } from './pickaxe.js';
 
@@ -43,11 +44,21 @@ function watchToolBreak(bot, tool, block) {
  * the pickaxe itself. Its cursor and grid are cleaned only when not empty (no click otherwise). rearmWeapon after, as
  * for every action.
  */
+/**
+ * #708 round 2 review 1 (soak 20, 01:47:18-01:47:34): the night's escapes keep the off-hand pickaxe: this
+ * step stowed it at the burrow's and the back-away's start, and the death at 01:47:34 lost both pickaxes (Corpse Complex
+ * keeps the main hand and the off hand). Their digs take it themselves (the bot.dig wrapper, pit.digWithin) and put it
+ * back (skills.withOffHandPickaxe); rearmWeapon after the job, as for every action.
+ */
+// #708 round 3 review 1 (the lead): not the repair (develop's stow): its breaks go through breakBlockAt, whose tool
+// choice (equipForBlock) reads items() only and cannot see an off-hand pickaxe (cobble in an open cell stayed).
+export const KEEP_OFF_HAND = new Set([BACK_AWAY_LABEL, BURROW_LABEL, POCKET_LABEL]);
+
 export function handsBefore(bot, label = 'an action') {
     if (!inv.slotCount(bot)) return null;
     const v = inv.view(bot); // round 17 V
     const off = v.offHand;
-    const takePick = !String(label).startsWith('mode:') && !!(off && isPickaxeItem(off));
+    const takePick = !String(label).startsWith('mode:') && !KEEP_OFF_HAND.has(label) && !!(off && isPickaxeItem(off));
     if (!takePick && !v.cursor && !v.grid.length && !bot.rotnHandsBusy) return null;
     return withHandsLock(bot, () => handsBeforeNow(bot, label, takePick));
 }

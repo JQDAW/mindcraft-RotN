@@ -19,7 +19,7 @@ import { loadRotnData, PACK_VERSION, registryName, botName, getItem, mobDigging,
 import { formatName } from './rotn_names.js';
 import { toolLevels, stowCarried, describeCarried } from './rotn_sources.js';
 import { cobbleChoices } from './cobble.js';
-import { log, breakBlockAt, goToGoal, craftRecipe, equipHighestAttack } from './skills.js';
+import { log, breakBlockAt, goToGoal, craftRecipe, equipHighestAttack, withOffHandPickaxe } from './skills.js';
 import { logWeapon } from './survival_log.js';
 import { eatToHeal } from './food.js';
 import { resultCapacity, stackSizeOf } from './craft_room.js';
@@ -664,6 +664,8 @@ function serverRefuses(bot, target, mode, note, reasons, sentBy = []) {
     if (!reasons?.stopRule || reasons.serverRefused || !note.resynced || !h || !(h.before > 0) || h.after < h.before) return false;
     if (!Number.isInteger(reasons.placedSoFar) || reasons.placedSoFar > 0) return false;
     if (!sentBy[0] || !sentBy[1]) return false; // #706 review 3: both tries reached placeBlock (a support dug between them: no)
+    // #706 round 2 nit 2: the hole roof's face retries (after both tries) used the stack: not unchanged.
+    if (heldCount(bot, bot.heldItem ?? mode.items(bot)[0]) < h.before) return false;
     const b = bot.blockAt(target);
     if (!(isEmpty(b) || isLiquid(b))) return false; // #706 review 4: gravel, sand or scaffolding came into it: not this
     if (overlapping(bot, target).length || botBoxIn(bot, target) || bot.interrupt_code) return false;
@@ -1085,9 +1087,14 @@ export async function backAway(bot, plan, { craft = craftRecipe } = {}) {
     const have = () => countOf(shelterItems(bot)) + countOf(softItems(bot));
     if (have() < plan.seal.length) await craftMore(bot, 'dirt', plan.seal.length - have(), craft);
     if (have() < plan.seal.length) return { why: `only ${have()} of the ${plan.seal.length} blocks to seal with (no more dirt crafted from piles)` };
-    for (const c of plan.dig) {
-        if (!isEmpty(bot.blockAt(c)) && !await breakBlockAt(bot, c.x, c.y, c.z)) return { why: `could not dig ${at(c)}` };
-    }
+    // Soak 20 (S20b, 5c): the off-hand pickaxe back there right after the digs (the death at 01:47:34 came here).
+    const failed = await withOffHandPickaxe(bot, async () => {
+        for (const c of plan.dig) {
+            if (!isEmpty(bot.blockAt(c)) && !await breakBlockAt(bot, c.x, c.y, c.z)) return { why: `could not dig ${at(c)}` };
+        }
+        return null;
+    });
+    if (failed) return failed;
     await centerIn(bot, plan.to, { timeoutMs: BACK_AWAY.centerMs });
     if (!bot.entity.position.floored().equals(plan.to)) return { why: `could not step into ${at(plan.to)}` };
     // From here on the bot is in plan.to: a seal that fails leaves it there (#470 review 3: the night
