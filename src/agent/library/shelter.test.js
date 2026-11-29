@@ -1677,3 +1677,78 @@ test('#586 re-review nit 1: a stop while the bot\'s own box is in the cell is no
     assert.equal(r.stuck, undefined, JSON.stringify(r.stuck));
     assert.doesNotMatch(r.line, /the bot's own body is in it/);
 });
+
+// Soak 20 (S20a, the lead's answer 3): after the 01:47:34 death every block "did not stay (placed twice; now air)", the
+// 24 dirt Corpse Complex kept in slot 37 unchanged: the server's main hand was slot 36 (a 1.12 server holds hotbar slot
+// 0 after a death and says nothing; net-forge's patches/mineflayer sends the slot on the respawn). The fake server places
+// only from the hotbar slot it holds.
+function serverSlotBot(open, { refuse = () => false } = {}) {
+    const f = fakeBot({ cobble: 0, pickaxe: false, set: dirtShell(open), items: [{ ...DIRT, count: 24, slot: 37 }] });
+    const { bot, items } = f;
+    bot.inventory.slots = new Array(46).fill(null);
+    bot.inventory.slots[37] = items[0];
+    const server = { slot: 0 }, written = [];
+    bot._client = { write: (name, data) => { written.push([name, data]); if (name === 'held_item_slot') server.slot = data.slotId; } };
+    bot.quickBarSlot = 1;
+    bot.setQuickBarSlot = (s) => { if (bot.quickBarSlot === s) return; bot.quickBarSlot = s; bot._client.write('held_item_slot', { slotId: s }); };
+    bot.moveSlotItem = (from, to) => {
+        const it = bot.inventory.slots[from];
+        bot.inventory.slots[from] = null;
+        bot.inventory.slots[to] = it;
+        if (it) it.slot = to;
+        return Promise.resolve();
+    };
+    const equip = bot.equip;
+    // equipToHand (inventory_sync.js): a number-key swap into the hotbar slot the bot holds, with no packet.
+    bot.equip = (item, dest) => {
+        const hand = 36 + (bot.quickBarSlot ?? 0);
+        if (item.slot !== hand) bot.moveSlotItem(item.slot, hand);
+        return equip(item, dest);
+    };
+    const place = bot.placeBlock;
+    bot.placeBlock = (ref, face) => {
+        const target = ref.position.plus(face);
+        if (refuse(target) || bot.inventory.slots[36 + server.slot] !== bot.heldItem) { f.tries.push(key(target)); return Promise.resolve(); }
+        return place(ref, face);
+    };
+    return { ...f, server, written };
+}
+
+test('soak 20 (S20a): placed twice, the stack unchanged after a resync, nothing placed yet: the build ends at that cell, no cell is remembered as one that does not stay, one [shelter] line', async (t) => {
+    const lines = [];
+    t.mock.method(console, 'log', (l) => lines.push(l));
+    const s = serverSlotBot({ '1,64,0': 'air', '-1,64,0': 'air', '0,64,1': 'air' }); // the server holds slot 0, the bot 1
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true });
+    assert.equal(r.closed, false);
+    assert.equal(r.serverRefused, 'the server placed nothing from the dirt in slot 37 (the count unchanged on both tries, the slot resynced between them)');
+    assert.equal(r.stuck, undefined, 'not a site problem');
+    assert.equal(new Set(s.tries).size, 1, `only the first cell was tried: ${s.tries.join(' ')}`);
+    assert.equal(s.tries.length, 2, 'its two tries, nothing more');
+    assert.deepEqual(s.written, [], 'nothing sent: the held slot is net-forge\'s (the respawn)');
+    assert.equal(lines.filter(l => /^\[shelter\] the server placed nothing from the dirt in slot 37 .*: not placing more from it in this build$/.test(l)).length, 1, lines.join('\n'));
+    assert.match(r.line, /held dirt in slot 37: 24 before, 24 after \(the slot was resynced between the tries\); the server placed nothing from the dirt/);
+    assert.match(r.line, /stopped before it/);
+});
+
+test('soak 20 (S20a): the server in step (net-forge\'s respawn re-select: it holds slot 1): the same shelter closes, nothing refused', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const s = serverSlotBot({ '1,64,0': 'air', '-1,64,0': 'air', '0,64,1': 'air' });
+    s.server.slot = 1;
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true });
+    assert.equal(r.closed, true, r.line);
+    assert.equal(s.placed.length, 3);
+    assert.equal(r.serverRefused, undefined);
+});
+
+test('soak 20 (S20a): a stack the server placed from in this build is not refused: a later cell that does not stay is the usual case (remembered)', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    let first = null;
+    const s = serverSlotBot({ '1,64,0': 'air', '-1,64,0': 'air' }, { refuse: (q) => { first ??= key(q); return key(q) !== first; } });
+    s.server.slot = 1; // in step: the first cell lands
+    const r = await buildShelter(s.bot, { site: new Vec3(0, 64, 0), keepSoft: true });
+    assert.equal(r.closed, false);
+    assert.equal(s.placed.length, 1);
+    assert.equal(r.serverRefused, undefined);
+    assert.equal(r.stuck?.length, 1, r.line);
+    assert.deepEqual(s.written, []);
+});

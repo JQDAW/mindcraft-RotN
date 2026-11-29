@@ -1818,6 +1818,14 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
             }
             n.unsettled = 0;
             n.pitNext = false;
+            // Soak 20 (S20a, the lead's answer 3): the server placed nothing from the held stack, the slot resynced
+            // (01:47:39-01:50:07: 3 tries and a hole, 2.5 min, every cell so, and the sites near the spawn left as ones
+            // whose block does not stay). One try; no other site or hole from that stack tonight.
+            if (!ret?.interrupted && r?.serverRefused) {
+                if (!pit) n.attempts++;
+                goExposed(agent, n, `no shelter: ${r.serverRefused}; no other site or hole tried (the stack, not the site)`);
+                return;
+            }
             const why = ret?.interrupted ? `interrupted again (more than ${bound} times${threat ? ' by a threat reflex' : ''})` : (r?.line ?? 'the build ended without a result');
             // #337 review 8: the tries are the shelter builds (BUILD_ATTEMPTS); the hole is one more,
             // once a night, right after the first failed build, and it is not counted.
