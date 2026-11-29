@@ -702,6 +702,20 @@ test('#705 review 2: `Agenda: active, step X` against the open standing-goal ste
     assert.deepEqual(r2.byField.agenda, { match: 1, miss: 0, unverifiable: 0, trivial: 0 });
 });
 
+test('#707 review 1 (b, c): after agenda done, a standing step is no ground for the reply-disagrees or the same-second rule', () => {
+    const base = [SV('00:39:47', 'agenda step cobblestone done'), SV('00:39:47', 'agenda done'), SV('01:51:07', 'agenda standing goal started (day 2)'),
+        SV('01:53:15', 'agenda step weapon started: hold a weapon for the night')];
+    // (b) a later !agenda reply names food; the facts still say `active, step weapon`: a miss, not unverifiable
+    const b = [REL20, L20('01:54:00', 'Agent executed: !agenda and got: agenda: active, step food (have food for the night); done: rocks, sticks'),
+        F20('01:54:10', 'Agenda: active, step weapon (hold a weapon for the night); done: rocks, sticks')];
+    const rb = memoryFactsCheck(J(b), chatOf(b, base));
+    assert.deepEqual(rb.byField.agenda, { match: 0, miss: 1, unverifiable: 0, trivial: 0 });
+    // (c) the standing weapon start in an earlier second, another step's start in the facts' own second: a miss
+    const c = [REL20, F20('01:54:10', 'Agenda: active, step weapon (hold a weapon for the night); done: rocks, sticks')];
+    const rc = memoryFactsCheck(J(c), chatOf(c, [...base, SV('01:54:10', 'agenda step food started: have food for the night')]));
+    assert.deepEqual(rc.byField.agenda, { match: 0, miss: 1, unverifiable: 0, trivial: 0 });
+});
+
 test('soak 20 (#701): a later job\'s count before it takes off the cobble crafts between the facts line and the job\'s start; other changes there make it no evidence', () => {
     const craft = (time, item, have) => [L20(time, `Cobblestone from your rocks: 1 ${item} (4 pyrotech_compat:rock_igneous:7 each).`),
         L20(time, `Successfully crafted ${item} from your pyrotech_compat:rock_igneous:7 rocks, you now have ${have} ${item}.`)];

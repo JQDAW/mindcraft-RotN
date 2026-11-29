@@ -40,8 +40,8 @@ const REAL_NEARBY = ['Agent executed: !nearbyBlocks and got: ', 'NEARBY_BLOCKS',
  * opt.driver (set-up T); opt.badName (a name in the !nearbyBlocks result); opt.noNearby; opt.memoryMb (per sample);
  * opt.nRestartsAt (minute, or minutes, when systemd restarts it); opt.agentRestartAt (an agent_process restart line); opt.leaveAt
  * (minute the bot leaves for good); opt.noAgenda; opt.lowFood (food drops to it once); opt.noEatAfterLow;
- * opt.lateLow ({at, eatAt, eatNoTime}: a low line at minute `at`, an eat at `eatAt`, each with its own time; eatNoTime:
- * the eat's line has no time in timedLines());
+ * opt.lateLow ({at, eatAt, eatNoTime, lineNoTime}: a low line at minute `at`, an eat at `eatAt`, each with its own time;
+ * eatNoTime / lineNoTime: the eat's or the low line's own line has no time in timedLines());
  * opt.noFoodAfter (no food line after that minute); opt.restartLineAt (a systemd "Starting mindcraft-rotn@" line then);
  * opt.noLineTimes (timedLines() gives no times); opt.deaths (minutes of deaths); opt.unreported (deaths with no report); opt.unitBot; opt.unitActive;
  * opt.nearbyAt (minute of the !nearbyBlocks result, default 3); opt.sameLineHeader; opt.nearbyNone (an empty result first);
@@ -102,7 +102,7 @@ function sim(opt = {}) {
             // opt.lateLow ({at, eatAt}): a low line at minute `at` (soak 19: 57 s before the end), and an eat at `eatAt`, both
             // before the next minute's food line (in time order, as above).
             if (opt.lateLow && m === Math.floor(opt.lateLow.at)) {
-                at(opt.lateLow.at, 'lateLow', () => jrAt(opt.lateLow.at, '[survival] food 8 health 20 (low)'));
+                at(opt.lateLow.at, 'lateLow', () => jrAt(opt.lateLow.at, '[survival] food 8 health 20 (low)', opt.lateLow.lineNoTime));
                 if (opt.lateLow.eatAt !== undefined) at(opt.lateLow.eatAt, 'lateEat', () => jrAt(opt.lateLow.eatAt, '[survival] ate harvestcraft:juteitem:0 food 8->9', opt.lateLow.eatNoTime));
             }
         }
@@ -344,6 +344,8 @@ describe('g4-soak-2h on a simulated service', () => {
         unfed(await run(sim({ lateLow: { at: end, eatAt: end + 0.3 }, noLineTimes: true })));
         // review 2: the line has a time, the eat 6 min later has none: not its eat (the 4-min eat with a time counts, above)
         unfed(await run(sim({ lateLow: { at: 113.2, eatAt: 119.2, eatNoTime: true }, noFoodAfter: 113 })));
+        // #707 review 1 (a): the low line has no time, the eat 18 s later has one: no bound, so not its eat
+        unfed(await run(sim({ lateLow: { at: end, eatAt: end + 0.3, lineNoTime: true } })));
         // a full window needs no times: the next 5 food lines bound it, as before
         const full = byName(await run(sim({ lowFood: 5, noLineTimes: true }))).ate_when_low;
         assert.equal(full.pass, true, full.detail);

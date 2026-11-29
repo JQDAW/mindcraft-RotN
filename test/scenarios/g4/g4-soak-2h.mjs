@@ -37,7 +37,8 @@
 //                      (the next eatWithinMinutes food lines). A low line the run's end cuts short (the full run ended
 //                      within eatWithinMinutes after it by the journal's times, no bot gone, agent exit or unit restart
 //                      after it) with no eat seen is "not decided", named by its journal line: never counted as fed,
-//                      and only unfed lines fail (the lead, #690 and #694)
+//                      and only unfed lines fail (the lead, #690 and #694). On set-up T (no journal times) a late low
+//                      line (fewer than eatWithinMinutes food lines after it) always fails it, fed or not: by design (#707)
 //   deaths_reported    (#5, as in #6) every death has its report line before the next death (journal messages carry no
 //                      time once read, so the order is the bound); no death passes it
 //   no_trap            (the lead's decision after soak 17) no trap span (test/tools/soak-invariants.mjs trapSpans, with
