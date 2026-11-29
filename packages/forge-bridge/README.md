@@ -448,7 +448,7 @@ mineflayer's `bot.dig` waits `block.digTime(heldItemType, …)` and then sends S
 ## Soak 16: a craft the server makes into another item
 
 **The server's result, not the recipe's** (`patches/mineflayer`, `lib/plugins/craft.js` `grabResult`).
-- Two pack recipes can take the same grid: 9 sticks are DungeonTactics' `planks_from_sticks` and AncientBeasts' `stick_wall`. The server (FastWorkbench, `CraftingManager.findMatchingRecipe`) makes the first in its registry, the stick wall. mineflayer wrote the chosen recipe's result (planks x1) into slot 0 and clicked it; the server took the stick wall, used up the sticks and rejected the click (`/home/rv/soak16-net-forge-recipe.md`).
+- Two pack recipes can take the same grid: 9 sticks are DungeonTactics' `planks_from_sticks` and AncientBeasts' `stick_wall`. The server (FastWorkbench, `CraftingManager.findMatchingRecipe`) makes the first in its registry, the stick wall. mineflayer wrote the chosen recipe's result (planks x1) into slot 0 and clicked it; the server took the stick wall, used up the sticks and rejected the click (soak 16's `test/evidence/g4/g4soak-16-20261125/driver.log`, lines 615-617).
 - The server sends slot 0 (`set_slot`) from the grid click, before that click's confirm, which `bot.clickWindow` waits for; so `window.slots[0]` is the server's result when `grabResult` runs. Now:
   - another item (or another metadata, when the recipe names one): no click; `bot.craft` throws `crafting: the server makes <name> x<n> from this grid, not <expected>` (mineflayer's `craft()` wraps it, so the message starts with `Error: `);
   - empty: it waits up to 500 ms for slot 0, then throws `crafting: the server has no result for this grid (expected <name> x<n>)`;
@@ -459,14 +459,30 @@ mineflayer's `bot.dig` waits `block.digTime(heldItemType, …)` and then sends S
   - `[forge-bridge] craft refused: window 0 (minecraft:inventory): the server has no result for this grid, expected planks x1; nothing taken`
   - At most 50 lines per connection, then once: `[forge-bridge] craft refused: 50 lines logged; further refusals on this connection are not`.
 
+## Soak 20: the held slot after a death's respawn
+
+**Sent again on every respawn packet** (`patches/mineflayer`, `lib/plugins/inventory.js`; soak 20's `test/evidence/g4/g4soak-20-20261128/driver.log`, lines 2733-2751).
+- Soak 20, 01:47:39-01:50:07: after the death, every block the bot placed "did not stay (placed twice; now air)", with the held dirt at 24 before and after. The 24 dirt was real: Corpse Complex kept it as the main hand.
+- **What the server does** (`javap` on Forge 14.23.5.2860's binpatched `pl`, `oq` and `pa`):
+  - A death's respawn (`PlayerList.recreatePlayerEntity`, `pl.a(oq, int, boolean)`) makes a new player. Its inventory is empty and its held slot (`InventoryPlayer.currentItem`) is 0, because `copyFrom` copies neither without `keepInventory`.
+  - `PlayerEvent.Clone` (at `copyFrom`'s end) puts back what the mods kept. Corpse Complex puts the main hand, off hand and armour back at their old indexes (`InventoryHandler.retrieveInventory`). lifescroll puts the spawn scroll back at index 0.
+  - The server then sends the whole window 0 (`j_`, `addSelfToInternalCraftingInventory`), but **no `held_item_slot`**. Only the login and `syncPlayerInventory` (`pl.g`) send one.
+  - A dimension change (`transferPlayerToDimension`) keeps the same player and calls `pl.g` (bytecode 173), so its slot stays in step.
+- **What mineflayer did:** it kept `bot.quickBarSlot`, and `setQuickBarSlot` and `equip` send nothing for the slot already selected. So every place and hit went out with the server's slot 0, most likely the scroll.
+  - The server placed nothing from it. It answered with two `block_change`s (`processTryUseItemOnBlock`, `pa.a(ma)`, bytecode 310-351) and no `set_slot`.
+  - A right-click in the air (eating) with the scroll in the server's hand would have warned, and the next one would have used the scroll (`scripts/events.zs`).
+- **Now:** on every `respawn` packet, when a slot is selected, the patch writes `held_item_slot` with `bot.quickBarSlot` and emits `respawnHeldSlotSent` (the slot). This is harmless on a dimension change, where the value is the same. Before the login's slot (`quickBarSlot` null), nothing is sent.
+- **A line for each** (`src/respawn-effects.js`), once the respawn's window 0 has come (else after 2 s, with the client's view):
+  - `[forge-bridge] respawn: held slot 4 (window slot 40) sent again (the new player holds slot 0 until told); hotbar 36 lifescroll:spawnscroll x1, 37 empty, …, 40 dirt x24 (held), …, 44 empty`
+
 ## Soak 18: a craft result with no room in the inventory
 
-**Thrown on the ground, and `bot.craft` still resolves** (`patches/mineflayer`, `lib/plugins/craft.js` `grabResult`, `lib/plugins/inventory.js` `putSelectedItemRange`; soak 18's `test/evidence/g4/g4soak-18-20261127/driver.log`, lines 2143-2147 and 2311-2352).
+**Thrown on the ground, and `bot.craft` still resolves** (`patches/mineflayer`, `lib/plugins/craft.js` `grabResult`, `lib/plugins/inventory.js` `putSelectedItemRange`; soak 18's `test/evidence/g4/g4soak-18-20261127/driver.log`, lines 2143-2147 (the craft) and 2311-2352 (the full inventory, 36 stacks)).
 - Soak 18, 21:39:07: 4 of 5 rhyolite rocks went into the 2×2 grid, the 5th back into its slot, so the full inventory stayed full. `putAway(0)` took the cobblestone onto the cursor, found no stack of it with room and no empty slot in 9–44 (the off hand and the grid are never tried), and threw it: a slot -999 click. The server's `Container.slotClick` drops the cursor at the bot's feet (`afr`, bytecode 543–582), where a full inventory cannot pick it up. `bot.craft` resolved; only skills' count check saw that nothing came.
 - Part of a result can go this way too: planks x4 with one planks stack 2 short of full puts 2 into it and throws 2.
 - A rejected -999 click leaves the result on the cursor, and `bot.craft` throws; the next close of window 0 drops it anyway (`Container.onContainerClosed`, `afr.b(aed)`). That case has a `click rejected` line and no event.
 - **Nothing changes about what is crafted or where it goes.** The patch only reports it:
-  - `inventory.js`: `bot.emit('cursorTossed', { windowId, item })` just before every -999 click of `putSelectedItemRange` (`item` is a copy of the cursor's stack, the part being thrown).
+  - `inventory.js`: `bot.emit('cursorTossed', { windowId, item })` just before every -999 click of `putSelectedItemRange` (`item` is a snapshot of the cursor's stack taken before the -999 click, the part being thrown; the click clears the live stack).
   - `craft.js`: when any of the result was thrown during `grabResult`'s `putAway(0)`, `bot.emit('craftResultDropped', { windowId, windowType, result, name, metadata, count, thrown, position })`. `result` is the label (`undergroundbiomes:igneous_cobble:2 x1`), `name` the registry name, `count` the server's result count, `thrown` how many of them were thrown, `position` the bot's block position (a `Vec3`). skills can listen to it. The event is emitted synchronously, before `bot.craft` resolves, so a listener that throws makes `bot.craft` reject after the result was already thrown: a listener catches its own errors.
 - **A line for each** (`src/craft-refused.js`, which already logs the refusals; its own 50-line cap):
   - `[forge-bridge] craft result undergroundbiomes:igneous_cobble:2 x1: thrown on the ground at -169, 69, -133 (window 0, minecraft:inventory): no inventory slot had room`
@@ -475,7 +491,7 @@ mineflayer's `bot.dig` waits `block.digTime(heldItemType, …)` and then sends S
 
 ## Soak 17: a click right after a dig
 
-**The tool's damage the server never sent** (`patches/mineflayer`, `lib/plugins/inventory.js` `digClickHold`, `lib/plugins/digging.js`; `/home/rv/soak17-net-forge.md`).
+**The tool's damage the server never sent** (`patches/mineflayer`, `lib/plugins/inventory.js` `digClickHold`, `lib/plugins/digging.js`; soak 17's `test/evidence/g4/g4soak-17-20261126/driver.log`, line 2105).
 - 18:03:58: `click rejected: window 0 slot 31 …; client before the click: slot stone_pickaxe:79 x1 …; server after it: … cursor stone_pickaxe:80 x1`. The escape dug, then at once equipped a block (skills' `equipToHand`: a mode-2 swap that put the pickaxe into slot 31), then put the pickaxe in the off hand (a mode-0 click carrying it).
 - A 1.12 server runs a tick's queued packets before its entity updates. The STOP broke the block and damaged the pickaxe; the swap, in the same tick, was accepted, and an accepted click runs `detectAndSendChanges` with `isChangingQuantityOnly` set: every changed slot is recorded as sent and **none is sent** (`processClickWindow`, `pa.a(lf)` bytecode 167–233; `sendSlotContents`, `oq.a(afr,int,aip)` bytecode 31–38). The client kept 79 until the server rejected the next mode-0 click on the pickaxe (it compares damage) and resent the window.
 - mineflayer has a wait for this (500 ms after a dig, hotbar clicks only), but it never ran: `new Date() - bot.lastDigTime` with `lastDigTime` from `performance.now()`.
@@ -503,7 +519,7 @@ mineflayer's `bot.dig` waits `block.digTime(heldItemType, …)` and then sends S
 
 **The server tick** (`fake-tick.js`, `startRotnWorld({ serverTick: true })`; soak 17): the serverbound play packets (`QUEUED`) are held and run at the next 50 ms tick in the order they came, then the dig model's delayed destroy, then window 0's `detectAndSendChanges` (fake-containers' `tickModel`: the slots last sent are kept, and each changed one is sent at the tick's end). An accepted click runs it at once quantity-only: recorded, not sent (`state.unsent`). The dig model then damages the held tool by one on every block the player breaks (`toolDamage`), and can send a broken block as a `multi_block_change` (`state.multiBlockChange`). Off by default: the other tests keep the immediate answers.
 
-**Respawns** (`fake-forge-server.js`): `respawnAfterDeath` (no effect packet, as `recreatePlayerEntity`) and `changeDimension` (the effects resent after the respawn, as `transferPlayerToDimension`).
+**Respawns** (`fake-forge-server.js`): `respawnAfterDeath` (no effect packet, as `recreatePlayerEntity`) and `changeDimension` (the effects resent after the respawn, as `transferPlayerToDimension`). With window 0 (`fake-containers.js`, soak 20): `respawnAfterDeath({ keep })` empties the inventory, puts the kept stacks back at their slots and sets the held slot to 0, then sends the respawn, the position and window 0, but no `held_item_slot`. `changeDimension(dimension)` keeps the inventory and the held slot, and sends the respawn, the position, window 0, the health and the server's `held_item_slot`. Every `held_item_slot` from the client is recorded in `state.heldLog`. The fake login sends no `held_item_slot` (the real one does, from `currentItem`), so `bot.quickBarSlot` starts null there until the first equip.
 
 **Not modelled:** click modes 1 and 4–6, NBT and `getNBTShareTag`, per-stack stack sizes, containers other than window 0, the table and one chest (no double chest), item entities and pickups, neighbour updates, the reach check, combat, movement checks (the server trusts positions), TPS below 20 (the tick model's ticks are all 50 ms).
 
@@ -753,6 +769,13 @@ What different setups do:
   - Mining Fatigue IV makes dirt by hand 925,950 ms; the respawn packet drops it (and Slowness), with `entityEffectEnd` for each, and dirt is 750 ms again; Mining Fatigue I sent after the respawn is kept (2500 ms), and `remove_entity_effect` still ends it.
   - `bot.dig` with the stale effect sends START and no STOP within 1 s; after the respawn it digs in about 750 ms with START and STOP.
   - The log line, once per respawn with any effect, none without. All three fail on develop.
+  - The held-slot line (soak 20): logged once, at window 0, with the hotbar, or after 2 s with the client's view.
+- `respawn-held-slot-e2e.test.js` (soak 20, the fake server), through `initBot` and mineflayer's real `equip` and `placeBlock`:
+  - with no slot selected yet, a respawn sends nothing;
+  - cobblestone in slot 40 is placed;
+  - a death's respawn puts the kept cobblestone back in slot 40, a stick in slot 36, and sets the server's held slot to 0. The client sends slot 4 again, the line shows the hotbar, `equip` sends nothing, and the place works;
+  - a dimension change sends the same slot once and changes nothing.
+  - On develop's mineflayer the place after the death fails, with the server holding slot 0 and the stack unchanged at 7 (the test's message says so).
 - `attack-counts.test.js`: only `bettercombat` payloads and `use_entity` attacks are counted, and every packet still goes out; the minute line only on a change; death and end always, zeros included; the end stops the timer; with the real wrapper (`bc_attack` off) one `bot.attack` is one `use_entity` packet and one vanilla call.
   - `e2e-initbot.test.js` sends `entity_effect` (Mining Fatigue IV) and `respawn` over the wire through `initBot`: the effects are empty and the line names them; one `bot.attack` counts one `use_entity`, and the quit prints the end line.
 - `stack-sizes.test.js` (soak 15, N1): the dump's sizes (dirt piles 256, dirt 128, sticks 256, the crude axe 1) reach an extended registry by name, id and array, and minecraft-data's shared entries keep 64; an unextended registry is refused; prismarine-windows' predictions of the soak 15 clicks (cases A, B, C) are the client's wrong ones with 64 and the server's with the dump; a stack-1 modded tool swaps instead of merging. `e2e-initbot.test.js` checks through `initBot` that `bot.registry` and the inventory's items carry the sizes (dirt piles 256, sticks 256, the crude axe 1).

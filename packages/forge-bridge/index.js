@@ -32,7 +32,7 @@ export { installGracefulQuit, GRACEFUL_STOP_SIGNALS, STOP_SIGNAL_CATEGORY } from
 export { installBetterCombatAttack, encodeMainhandAttack, decodeMainhandAttack, bcCooldownTicks, bcReach, bcAttackSetting, attributeValue, isBcWeaponName, ticksForSpeed, reachDistance, UNKNOWN_SPEED_TICKS, BC_MODID, BC_CHANNEL, BC_DISC, BC_CONFIG } from './src/bettercombat.js';
 export { attachAttackCounts, attackCountsLine, ATTACK_COUNTS_EVERY_MS, ATTACK_COUNTS_STATUS } from './src/attack-counts.js';
 export { callerOf, attachPvpCallers, pvpCallerFor, targetName, ATTACK_WRAPPERS, PVP_CALLERS_KEPT } from './src/attack-caller.js';
-export { attachRespawnEffectsLog, effectList } from './src/respawn-effects.js';
+export { attachRespawnEffectsLog, effectList, hotbarList, heldSlotLine, HELD_SLOT_WINDOW_MS } from './src/respawn-effects.js';
 export { applyStackSizes, dumpStackSizes } from './src/stack-sizes.js';
 export { attachClickDiagnostics, rejectedClickLine, describeItem, CLICK_DIAG } from './src/click-diagnostics.js';
 export { attachDigRefusedLog, digRefusedLine, digRefusedCapLine, slotPlace, DIG_REFUSED } from './src/dig-refused.js';

@@ -1,17 +1,58 @@
 # Status: skills-rotn
 
-Updated: 2026-11-27T02:04Z (from `date -u`)
+Updated: 2026-11-29T00:51Z (from `date -u`)
+
+## 2026-11-29: round 17 K1, soak 18 S18a-c, soak 19 A, B and C (summary, 2026-11-29T00:51Z by `date -u`)
+
+### Merged since the 2026-11-27 summary
+| PR | What | In tag |
+| --- | --- | --- |
+| #675 | Round 17 K1: command preconditions (`commands/preconditions.js`, `canRun` before `perform`, so a refused command stops nothing) and structured results (`library/results.js`) for `!craftRecipe` and `!placeHere` | rotn-v0.1.25 |
+| #680 | Soak 18 S18a (the sword loop): the standing goal's tools clause computed (never the stone sword; a stone axe or better is the weapon), sticky failures, the model's own decisions ("X can wait", "X is optional", "drop the X hunt") kept 60 min | rotn-v0.1.25 |
+| #686 | Soak 18 S18b: free misses scaled from a world rule's mean yield (grass-tinder 0.077), capped at 60 and 3 min; the odds on the collect's last line | rotn-v0.1.25 |
+| #688 | Soak 18 S18c: the full-inventory craft (net-forge's `craftResultDropped`), a rock kind's cobble hint, the no-yet diagnostics, the shelter count, #680's residuals and nit 7, #686's nits | rotn-v0.1.25 |
+| #693 | Soak 19 A: the shelter fight backs off from a mob in reach but out of sight (one back-off per mob, 30 s doubling to 2 min; ends on a move of 1 block or a swing; a hurt ends it once, for one fight); the night routine does not fight first a mob backed off from in the last 2 min (the #580 repair order instead), and that mob's hit does not stop the repair above health 4 | rotn-v0.1.26 |
+| #696 | Soak 19 B: a craft whose result would be thrown on the ground is not made (`library/craft_room.js`: room counted per result variant, at most one stack merge per call with an `[inventory]` line, a partial craft says how many more need a free slot); #688's nits; #693 round 3's nits | rotn-v0.1.26 |
+| #697 | Soak 19 C: after a by-hand break the collect waits for the drop (`library/drop_wait.js`: 1000 ms, 300 ms for a block that may give nothing; 1000 ms for the pickup; no window clicks) and says what became of it; #696 round 3's nits | rotn-v0.1.26 |
+
+The 2026-11-27 summary's #657, #665, #667, #670 and #671 are in rotn-v0.1.24.
+
+### Open
+- None of mine on GitHub.
+- **K2 is ready, not pushed** (branch `agent/skills-rotn/k2-attack-forage-v2`, head `c1567b2c`, from develop `665a00f`): `!attack` and `!forage` preconditions and results, `forageSeenText`, K1 round 2 nit 3 (the `results.js` 32-entry comment) and #697 round 2's three nits. Related files pass (40 files, 934 tests, 0 fail); lint at the baseline. Its full `npm test` waits until the lead says soak 20 is over; then push and open.
+
+### Next (the lead's order)
+- **K2:** as above.
+- **Z** and **W:** as in the 2026-11-27 summary (not started).
+
+### Follow-ups (noted, not scheduled)
+- **L4's open question** and **the two #657 round 3 test follow-ups:** as in the 2026-11-27 summary (still open).
+
+### Requests
+- None open. The 2026-11-27 L2 request (the prompter's example selection) is withdrawn: the `Example:` at 18:00:20 was one of my own `conversation_examples` in `profiles/rotn-bot.json` (#645), selected because it names cows, not an old action output. The example stays as it is.
+
+### To check in soak 20 (offline-tested only; rotn-v0.1.26)
+- **A (#693):**
+  - `[night] a … at X is in reach but the fight from inside could not hit it (…): not fighting it first; the shelter is open at …`, at most once per back-off;
+  - no shelter fight restarted every few seconds at a mob out of sight (soak 19's self_defense loop), and the repair goes on while only a backed-off mob hits.
+- **B (#696):**
+  - `[inventory] full: merged …: a slot is free`, or "… but no slot is free after it";
+  - "Crafted M of N X; K more need a free slot first", and "Could not craft X: your inventory is full (no free slot, no X stack with room) …";
+  - no crafted dirt (or other result) thrown on the ground by the night routine.
+- **C (#697):**
+  - `[collect] the drop of B at X: …, picked up after N ms`, "…, not X (it gave …)", "picked up by the server (its collect after N ms), inventory not updated yet", "not picked up (still on the ground …)", "gone with no pickup by the bot", or "wait stopped after N ms";
+  - `[collect] no X yet from B …` (the no-yet diagnostics) only when no drop was seen.
 
 ## 2026-11-27: round 17 V, soak 17 T, E, S and S2 (summary, 2026-11-27T02:04Z by `date -u`)
 
 ### Merged since the 2026-11-26 summary
 | PR | What | In tag |
 | --- | --- | --- |
-| #657 | Round 17 V: one inventory view (`library/inventory_view.js`), every reader through it (no phantom crafting-result dirt, no grid stacks, no worn armour in the counts); the idle re-arm of the hands (`rearmNeeds` is `rearmWeapon`'s own decision; never while dead or before the respawn settles; not awaited) | none yet (rotn-v0.1.24 next) |
-| #665 | Soak 17 T (trap 1 and the 18:40 trap): every collect has a floor (its start y − 2, held only while its action runs): no break, step, drop landing or other move below it, no target below it, except a surface target under open sky at the start that walks back up; mineflayer-collectblock's own walk guarded; cobblestone below Sturdy and a stone block that drops rocks take the rock route (cobble from the rocks carried first); pickaxe targets only where their break keeps a way out; `library/movements.js` (`guardedMovements`, the seed of round 17 W) builds or guards every pathfinder Movements under `src/agent`, with a static test and an allow-list | none yet |
-| #667 | Soak 17 E: the escape makes its own crafting table (crude axe, Crafting Tools, table), re-makes a pickaxe at its keep (no hostile near), says why a pillar failed and tries once more, never digs into a cave when wary; at dusk a deep day escape seals in for the night when a seal is possible and the food covers the night (the night routine adopts the sealed cell, climbs out for a food emergency, and climbs out in the morning with the day budget); no flee walk or chase while climbing out (fight in place); while trapped the standing goal offers only the way out, and a command sent during the escape waits for it (run only after an escape that ended by itself) | none yet |
-| #670 | Soak 17 S: the agenda line never says "all steps done" before a step is picked nor names a done step; the standing goal's held food read at the turn; the failures list keeps a failure while its leave-alone holds (by chars); the craft text names an off-hand input and `!craftRecipe` moves it into the inventory; by-hand digs hold nothing that wears; #665's round 3 nits | none yet |
-| #671 | Soak 17 S2 (the #670 nits): the off-hand craft text (what will do, its count); the way-out checks below the floor capped a search, memoized, with their own line; the settle wait only for the standing goal; `!getCraftingPlan`'s workarounds removed (#669's planner answers) | none yet |
+| #657 | Round 17 V: one inventory view (`library/inventory_view.js`), every reader through it (no phantom crafting-result dirt, no grid stacks, no worn armour in the counts); the idle re-arm of the hands (`rearmNeeds` is `rearmWeapon`'s own decision; never while dead or before the respawn settles; not awaited) | rotn-v0.1.24 |
+| #665 | Soak 17 T (trap 1 and the 18:40 trap): every collect has a floor (its start y − 2, held only while its action runs): no break, step, drop landing or other move below it, no target below it, except a surface target under open sky at the start that walks back up; mineflayer-collectblock's own walk guarded; cobblestone below Sturdy and a stone block that drops rocks take the rock route (cobble from the rocks carried first); pickaxe targets only where their break keeps a way out; `library/movements.js` (`guardedMovements`, the seed of round 17 W) builds or guards every pathfinder Movements under `src/agent`, with a static test and an allow-list | rotn-v0.1.24 |
+| #667 | Soak 17 E: the escape makes its own crafting table (crude axe, Crafting Tools, table), re-makes a pickaxe at its keep (no hostile near), says why a pillar failed and tries once more, never digs into a cave when wary; at dusk a deep day escape seals in for the night when a seal is possible and the food covers the night (the night routine adopts the sealed cell, climbs out for a food emergency, and climbs out in the morning with the day budget); no flee walk or chase while climbing out (fight in place); while trapped the standing goal offers only the way out, and a command sent during the escape waits for it (run only after an escape that ended by itself) | rotn-v0.1.24 |
+| #670 | Soak 17 S: the agenda line never says "all steps done" before a step is picked nor names a done step; the standing goal's held food read at the turn; the failures list keeps a failure while its leave-alone holds (by chars); the craft text names an off-hand input and `!craftRecipe` moves it into the inventory; by-hand digs hold nothing that wears; #665's round 3 nits | rotn-v0.1.24 |
+| #671 | Soak 17 S2 (the #670 nits): the off-hand craft text (what will do, its count); the way-out checks below the floor capped a search, memoized, with their own line; the settle wait only for the standing goal; `!getCraftingPlan`'s workarounds removed (#669's planner answers) | rotn-v0.1.24 |
 
 ### Open
 - None of mine.
@@ -27,7 +68,6 @@ Updated: 2026-11-27T02:04Z (from `date -u`)
 - **Night 3's refused roof** (soak 16), the memory with `load_memory` false on the CX23, the fake-dig C1 end-to-end test, and "No place 64 blocks … within 160": as in the 2026-11-26 summary.
 
 ### Requests
-- **(lead) The prompter's example selection** (#670 review item 5): at 18:00:20 an old action output ("Could not find any pig … Animals in sight: animania:cow_holstein …") was shown to the model as an `Example:` under `selected examples:`, with animals from minutes before. That was soak 17's L2 (the cow search itself was right). The example selection is lead-owned.
 - **The crafting planner request** (`/home/rv/s17S-planner-request.md`, items 1-3): done in rotn-data's #669. Nothing of it is open.
 
 ### To check in soak 18 (offline-tested only; rotn-v0.1.24)
