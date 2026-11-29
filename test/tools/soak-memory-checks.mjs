@@ -375,9 +375,13 @@ export function memoryFactsCheck(lines, chat = []) {
                 ...st.agendaDone.map(d => ({ t: d.t, id: 'done' })),
             ].sort((a, b) => a.t - b.t);
             const last = before(all, t);
+            // #705 review 2: a standing-goal step X is the source for `Agenda: done (…), step X`, never for `active, step X`:
+            // the agenda is done then, so an `active` claim against it is a miss, not a match.
+            const active = /^Agenda: active\b/.test(f.agenda);
+            const idOf = (x) => (active && x.standing ? `done (standing goal, step ${x.id})` : x.id);
             const src = [
-                ...(last && t - last.t <= MEMORY_CHECKS.bracketMin * 60_000 ? [last.id] : []),
-                ...all.filter(x => x.t > t && x.t - t <= MEMORY_CHECKS.agendaAfterS * 1000).map(x => x.id),
+                ...(last && t - last.t <= MEMORY_CHECKS.bracketMin * 60_000 ? [idOf(last)] : []),
+                ...all.filter(x => x.t > t && x.t - t <= MEMORY_CHECKS.agendaAfterS * 1000).map(idOf),
             ];
             // #661 review 1: `active, all steps done` (no step set yet: soak 17 17:17:05, `done: none`) claims every step
             // done. Its own done list is the test: wrong when the list is `none` or names, untruncated, fewer than all.
@@ -389,8 +393,8 @@ export function memoryFactsCheck(lines, chat = []) {
             // step (the state just before the change); else judged as before.
             const sec = (x) => Math.floor(x / 1000);
             const prior = before(all.filter(x => sec(x.t) < sec(t)), t);
-            const priorIsStep = !!prior && prior.id === step && t - prior.t <= MEMORY_CHECKS.bracketMin * 60_000;
-            const changedNow = all.some(x => sec(x.t) === sec(t) && x.id !== step);
+            const priorIsStep = !!prior && idOf(prior) === step && t - prior.t <= MEMORY_CHECKS.bracketMin * 60_000;
+            const changedNow = all.some(x => sec(x.t) === sec(t) && idOf(x) !== step);
             if (!step && /^Agenda: active, all steps done\b/.test(f.agenda)) {
                 const all = doneList === 'none' || (!truncated && STEP_IDS.some(id => !listed.includes(id)));
                 judge('agenda', all ? false : null, l, { said: 'active, all steps done', state: `done: ${doneList ?? '?'}` });
@@ -411,7 +415,7 @@ export function memoryFactsCheck(lines, chat = []) {
                 const started = before(st.stepStarted, t);
                 // #694 review 1: not after the agenda finished (a `done` reply, an `agenda done` or standing-goal mark, or a
                 // done line for the step or the whole agenda since the step started): a stale step then stays a miss.
-                const replyDisagrees = !!last?.reply && last.id !== 'done' && last.id !== step && started?.id === step
+                const replyDisagrees = !!last?.reply && last.id !== 'done' && last.id !== step && started?.id === step && !started.standing
                     && t - started.t <= MEMORY_CHECKS.bracketMin * 60_000
                     && !st.agendaDone.some(d => d.t > started.t && d.t <= t)
                     && !st.stepDone.some(d => (d.all || d.id === step) && d.t > started.t && d.t <= t);
