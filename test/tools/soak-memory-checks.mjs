@@ -6,8 +6,8 @@
 //       field, against the code's own state lines within `windowS` (either side): the agenda step (soak 17: the state at
 //       the facts line's time, the latest source at or before it within `bracketMin` plus any within `agendaAfterS`
 //       after it: the self-prompt goal `RotN agenda, step N of M (<id>)`, `!agenda` replies (also `done (…), step X`),
-//       the server's `agenda step <id> started` (soak 20: after `agenda done` it is a standing-goal step, which stands for
-//       `done` too), `agenda done` / `agenda standing goal started`, and a scripted-job line while the agenda is active; a numbered step named after its `step X done` line or in the line's own done list,
+//       the server's `agenda step <id> started`, `agenda done` / `agenda standing goal started`, and a scripted-job line
+//       while the agenda is active (soak 20: a `step X started` after `agenda done` does not make it active again); a numbered step named after its `step X done` line or in the line's own done list,
 //       and `active, all steps done` with steps not done, are misses; soak 18 (B1): a source in the facts line's own
 //       second that disagrees makes the field unverifiable, as the logs cannot order the two), the
 //       deaths (`[death] died at X; waiting for the respawn` lines so far, the last one's cell), the last shelter
@@ -94,7 +94,14 @@ const PARSED_OPEN = /^parsed command: \{$/;
 const EXECUTED = /^Agent executed: (![A-Za-z]+) and got:\s?(.*)$/;
 // Round 17 K (results.js resultLine): a command's structured result, logged before its `Agent executed` line. The agent
 // records a failure from it (commands/index.js: ok=false and not interrupted), not from the output's words.
-const RESULT_LINE = /^\[result\] cmd=(![A-Za-z]+) args=.* ok=(true|false) code=(\S+)/;
+// #705 review 4: the args up to the first ` ok=` (not into the quoted why), compared with the parsed command's.
+const RESULT_LINE = /^\[result\] cmd=(![A-Za-z]+) args=(\[.*?\]) ok=(true|false) code=(\S+)/;
+// #705 review 3: what else changes the shelter-block count between a facts line and a later job's start.
+const SHELTER_ITEM = /cobble|stone/;
+const SPAN_CHANGE = /^(Placed \S*(cobble|stone)|\[night\] |\[shelter\] |\[death\] )/;
+// #705 review 2: an output line that shows the inventory changed, even when the command failed.
+const CHANGED_OUTPUT = /(^|\n)(Successfully crafted |Collected [1-9]|Crafted [1-9]|Placed )|you now have \d+ /;
+const argsKey = (a) => String(a ?? '').replace(/[[\]"'\s]/g, '');
 const COLLECTED = /^Collected (\d+) (\S+?)(?:[ ,.(]|$)/;
 // Soak 19 (#690, misses 2-5): a cobblestone collect's rock route ends with its count as this line, not `Collected N
 // cobblestone`; `(instead of X)` when the collect asked for a stone X (the facts then say `got N X`).
@@ -240,8 +247,8 @@ function stateOf(lines, chat) {
         let m;
         if (/^agenda (?:done|standing goal started\b)/.test(c.msg)) { doneNow = true; agendaDone.push({ t: c.t }); continue; }
         // Soak 20 (#701, 01:53:15): after `agenda done` (or the standing goal's start) a `step X started` line is one of the
-        // standing goal's before-night steps (weapon, food, shelter blocks): the agenda stays done, with that step open
-        // (`Agenda: done (…), step X (…)`, soak 17 A4), so the line stands for both.
+        // standing goal's before-night steps (weapon, food, shelter blocks), the step `Agenda: done (…), step X (…)` keeps
+        // open (soak 17 A4): a source for X, but the agenda stays done, so the scripted-job lines after it are no step.
         if ((m = /^agenda step ([a-z_]+) started\b/.exec(c.msg))) { stepStarted.push({ t: c.t, id: m[1], ...(doneNow ? { standing: true } : {}) }); continue; }
         // B3: every scripted job's run (its collects log no `Collected` line in the journal).
         if ((m = /^agenda step ([a-z_]+): the scripted job ended\b/.exec(c.msg))) { const j = [...jobs].reverse().find(x => x.id === m[1] && x.end === Infinity); if (j) j.end = c.t; }
@@ -274,7 +281,7 @@ export function executedCommands(lines) {
         const l = lines[i];
         let m;
         if ((m = PARSED_ONE.exec(l.msg))) { pending = { cmd: m[1], args: m[2] }; result = null; continue; }
-        if ((m = RESULT_LINE.exec(l.msg))) { result = { cmd: m[1], ok: m[2] === 'true', code: m[3] }; continue; }
+        if ((m = RESULT_LINE.exec(l.msg))) { result = { cmd: m[1], args: argsKey(m[2]), ok: m[3] === 'true', code: m[4] }; continue; }
         if (PARSED_OPEN.test(l.msg)) {
             result = null;
             let name = null, args = '';
@@ -296,8 +303,11 @@ export function executedCommands(lines) {
         for (let j = i + 1; j < lines.length && lines[j].t - lines[j - 1].t <= 2000 && !NOT_OUTPUT.test(lines[j].msg); j++) outLines.push(lines[j].msg);
         const output = outLines.join('\n').trim();
         const args = pending && pending.cmd === m[1] ? pending.args.replace(/\s+/g, ' ').trim() : '';
-        const failed = result && result.cmd === m[1] ? !result.ok && result.code !== 'interrupted' : looksFailed(output);
-        out.push({ t: l.t, n: l.n, cmd: m[1], args, key: `${m[1]}(${args})`, output, failed });
+        const own = result && result.cmd === m[1] && result.args === argsKey(args);
+        const failed = own ? !result.ok && result.code !== 'interrupted' : looksFailed(output);
+        // #705 review 2: a failed command can still have changed the inventory (soak 20 2236-2249: 2 cobble crafted, then
+        // ok=false code=missing); I14's "no change between" reads this, not `failed`.
+        out.push({ t: l.t, n: l.n, cmd: m[1], args, key: `${m[1]}(${args})`, output, failed, changed: CHANGED_OUTPUT.test(output) });
         pending = null; result = null;
     }
     return out;
@@ -361,14 +371,13 @@ export function memoryFactsCheck(lines, chat = []) {
             const all = [
                 ...st.goals.map(g => ({ t: g.t, id: g.done ? 'done' : g.id })),
                 ...st.agendaReplies.map(a => ({ t: a.t, id: a.step ?? 'done', reply: true })),
-                ...st.stepStarted.map(s => ({ t: s.t, id: s.id, ...(s.standing ? { also: 'done' } : {}) })),
+                ...st.stepStarted.map(s => ({ t: s.t, id: s.id, ...(s.standing ? { standing: true } : {}) })),
                 ...st.agendaDone.map(d => ({ t: d.t, id: 'done' })),
             ].sort((a, b) => a.t - b.t);
             const last = before(all, t);
-            const ids = (x) => (x.also ? [x.id, x.also] : [x.id]);
             const src = [
-                ...(last && t - last.t <= MEMORY_CHECKS.bracketMin * 60_000 ? ids(last) : []),
-                ...all.filter(x => x.t > t && x.t - t <= MEMORY_CHECKS.agendaAfterS * 1000).flatMap(ids),
+                ...(last && t - last.t <= MEMORY_CHECKS.bracketMin * 60_000 ? [last.id] : []),
+                ...all.filter(x => x.t > t && x.t - t <= MEMORY_CHECKS.agendaAfterS * 1000).map(x => x.id),
             ];
             // #661 review 1: `active, all steps done` (no step set yet: soak 17 17:17:05, `done: none`) claims every step
             // done. Its own done list is the test: wrong when the list is `none` or names, untruncated, fewer than all.
@@ -406,7 +415,10 @@ export function memoryFactsCheck(lines, chat = []) {
                     && t - started.t <= MEMORY_CHECKS.bracketMin * 60_000
                     && !st.agendaDone.some(d => d.t > started.t && d.t <= t)
                     && !st.stepDone.some(d => (d.all || d.id === step) && d.t > started.t && d.t <= t);
-                judge('agenda', ok === false && ((changedNow && priorIsStep) || replyDisagrees) ? null : ok, l, { said: step, state: [...new Set(src)].join(',') });
+                // #705 review 1: a plain `done` against a standing-goal step (the agenda done, a step open) cannot be told
+                // from the logs: unverifiable, not a match.
+                const standingStep = step === 'done' && !!last?.standing && t - last.t <= MEMORY_CHECKS.bracketMin * 60_000;
+                judge('agenda', ok === false && ((changedNow && priorIsStep) || replyDisagrees || standingStep) ? null : ok, l, { said: step, state: [...new Set(src)].join(',') });
             }
         }
         // Deaths: the count so far (a death within the window may not be in yet), and the last one's cell. A death with
@@ -462,7 +474,12 @@ export function memoryFactsCheck(lines, chat = []) {
                         // Soak 20 (#701, 01:12:49 and 01:13:54): a cobble craft between this line and the later job's start
                         // is in the job's count before it: take it off (a craft of unknown gain makes that count no evidence).
                         const between = st.cobbleCrafts.filter(c => c.n > l.n && c.t < x.start);
-                        if (between.every(c => c.gain != null)) src3.push(x.count - x.gain - between.reduce((a, c) => a + c.gain, 0));
+                        // #705 review 3: a stone or cobble collect (or the rock route's end line), a placement, a shelter
+                        // line or a death in that span changes the count by an amount not known here: no evidence.
+                        const span = lines.filter(y => y.n > l.n && y.t < x.start);
+                        const other = st.collected.some(c => c.n > l.n && c.t < x.start && c.count > 0 && SHELTER_ITEM.test(c.item))
+                            || span.some(y => SPAN_CHANGE.test(y.msg));
+                        if (!other && between.every(c => c.gain != null)) src3.push(x.count - x.gain - between.reduce((a, c) => a + c.gain, 0));
                     }
                     else src3.push(x.count, x.count - x.gain);
                 }
@@ -598,7 +615,8 @@ export function wrongClaims(lines, chat = []) {
     for (const g of st.goals) if (g.num != null) idOf.set(g.num, g.id);
     const res = { replies: 0, claimReplies: 0, claims: 0, wrong: 0, unverifiable: 0, byKind: { y: [0, 0, 0], count: [0, 0, 0], step: [0, 0, 0] }, wrongFirst: [], handSample: [] };
     const claimReplies = [];
-    const failedAt = new Map(executedCommands(lines).map(c => [c.n, c.failed]));
+    // A failed command changed nothing, unless its output shows a change (#705 review 2).
+    const failedAt = new Map(executedCommands(lines).map(c => [c.n, c.failed && !c.changed]));
     const judge = (kind, ok, l, detail) => {
         res.claims++;
         const b = res.byKind[kind];
