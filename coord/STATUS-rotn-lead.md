@@ -1,6 +1,6 @@
 # Status: rotn-lead
 
-Updated: 2026-11-28 22:33 UTC (from `date -u`)
+Updated: 2026-11-29 10:38 UTC (from `date -u`)
 
 
 ## CX23 deploy record (ADR 0011)
@@ -23,6 +23,7 @@ Updated: 2026-11-28 22:33 UTC (from `date -u`)
 | 2026-11-27 02:28 | rotn-v0.1.24 | 5baf67322c53 (5baf67322c532494c6f36482f80081763d532b14) | the lead, through the gate (GO G-DEPLOY-v0.1.24-20261127) | FRCFLD inactive and disabled; deploy-check first; `release` after: current=rotn-v0.1.24-5baf67322c53, previous=rotn-v0.1.23-5d792d42e43d; pruned rotn-v0.1.17; no bot restarted; deploy/cx23, package.json and package-lock unchanged; patches/mineflayer changed (#664: a window click right after a dig waits for the server's block update; #666: comments only), patch-package applied it |
 | 2026-11-28 04:24 | rotn-v0.1.25 | 4c775d3da274 (4c775d3da274af5fcd1d93f269c9b07cfe3a6d40) | the lead, through the gate (GO G-DEPLOY-v0.1.25-20261128) | FRCFLD inactive and disabled; deploy-check first; `release` after: current=rotn-v0.1.25-4c775d3da274, previous=rotn-v0.1.24-5baf67322c53; pruned rotn-v0.1.18; no bot restarted; deploy/cx23, package.json and package-lock unchanged; patches/mineflayer changed (#682: events when a crafted result is thrown on the ground for lack of room; no behaviour change), patch-package applied it |
 | 2026-11-28 22:31 | rotn-v0.1.26 | 665a00fe32f7 (665a00fe32f7f00ed5e38ce3a414fcf9ea65a3f2) | the lead, through the gate (GO G-DEPLOY-v0.1.26-20261128) | FRCFLD inactive and disabled; deploy-check first; `release` after: current=rotn-v0.1.26-665a00fe32f7, previous=rotn-v0.1.25-4c775d3da274; pruned rotn-v0.1.19; no bot restarted; deploy/cx23, package.json and package-lock unchanged; patches/mineflayer changed (#691: cursorTossed passes a copy of the stack, plus a comment; no behaviour change), patch-package applied it |
+| 2026-11-29 10:36 | rotn-v0.1.27 | d712ea503270 (d712ea50327081c410da849f522e297e39ff6e17) | the lead, through the gate (GO G-DEPLOY-v0.1.27-20261129) | FRCFLD inactive and disabled; deploy-check first; `release` after: current=rotn-v0.1.27-d712ea503270, previous=rotn-v0.1.26-665a00fe32f7; pruned rotn-v0.1.20; no bot restarted; deploy/cx23, package.json and package-lock unchanged; patches/mineflayer changed (#703: the held hotbar slot is sent again on every respawn packet, with a hotbar line), patch-package applied it |
 
 ## Snapshot (2026-11-18 17:40 UTC): development resumed; the pause list is done; rotn-v0.1.5 next
 
