@@ -761,6 +761,23 @@ export function mobInReach(bot, which = shelterTarget) {
     return best;
 }
 
+/**
+ * Soak 20 (S20b, plan 1a): the nearest mob `which` accepts (a melee mob) within its own melee reach of the bot's feet
+ * (threats.inMeleeReach: its reach + slack, a zombie about 1.43), or null: the one that can hit the bot now. The
+ * night's back-away, burrow and hit-back decisions use it; mobInReach (the 3-block fight reach) stays the fight first's.
+ */
+export function mobReaching(bot, which = shelterTarget) {
+    const here = bot?.entity?.position;
+    if (!here) return null;
+    let best = null, bestD = Infinity;
+    for (const e of Object.values(bot.entities ?? {})) {
+        if (!e || e === bot.entity || !e.position || !which(e) || !inMeleeReach(bot, e)) continue;
+        const d = e.position.distanceTo(here);
+        if (d < bestD) { best = e; bestD = d; }
+    }
+    return best;
+}
+
 /** #497 review 1: a threat the shelter never hits (avoid, keep-distance, take-cover: a troll, a creeper, a skeleton). */
 export const notMelee = (e) => shelterEnemy(e) && !shelterTarget(e);
 
@@ -1037,6 +1054,7 @@ export const NIGHT_OPS = { foodRun, buildShelter, digOut, siteNeeds, siteProblem
     // #497 review 2: away from every threat; cornered, it may hit a melee mob only, never a troll or a creeper.
     awayFromMobs: (bot) => avoidEnemies(bot, MORNING.awayDist, shelterEnemy, shelterTarget),
     heldCells, retreatPlan, backAway, hasWeapon, mobInReach, dangerInReach: (bot) => mobInReach(bot, notMelee),
+    mobReaches: (bot) => mobReaching(bot), // soak 20 (S20b): the escape decisions, by the mob's own reach
     burrowThreat, burrowAway,
     // #580 review 3: the blocks a repair may place now (with a pickaxe sturdy and dirt; without, dirt, its piles, logs and planks).
     repairBlocks: (bot) => {
@@ -2252,6 +2270,10 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
             const other = heldOther ? { mob: heldOther.mob, cell: heldOther.cell } : (() => { const m = ops.dangerInReach?.(bot) ?? null; return m ? { mob: m } : null; })();
             const heldMelee = held.find(h => shelterTarget(h.mob));
             const inReach = ops.mobInReach?.(bot) ?? null;
+            // Soak 20 (S20b, plan 1a, the lead's answer 1): the back-away, burrow and hit-back decisions take a melee mob
+            // within its own melee reach (threats.inMeleeReach), not the 3-block fight reach (inReach, the fight first's):
+            // 01:47:28 a zombie 2.0 blocks away beyond the open seal was "in reach", and the bot dug out of its burrow cell.
+            const reaches = ops.mobReaches ? ops.mobReaches(bot) : inReach;
             const meleeNear = (ops.meleeNear ?? meleeMobsNear)(bot, FIGHT_FIRST.crowd);
             // #584 review 1: armed with 2 or more melee mobs near (rotn-data: the club wins against one),
             // as at a health one hit may take: the #580 order, as unarmed (a repair under a held opening
@@ -2260,7 +2282,7 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
             // Unarmed, the mob in the opening first; armed, the one in reach first (as before), then one
             // holding an opening.
             const melee = heldMelee && !armed ? { mob: heldMelee.mob, cell: heldMelee.cell }
-                : inReach && outmatched(inReach) ? { mob: inReach }
+                : reaches && outmatched(reaches) ? { mob: reaches }
                 : heldMelee && outmatched(heldMelee.mob) ? { mob: heldMelee.mob, cell: heldMelee.cell } : null;
             const reaching = other ?? melee;
             // Soak 11 (A2, the lead): armed above its hit with ONE melee mob at the breach (rotn-data: the
@@ -2313,10 +2335,22 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                 const where = reaching.cell ? `in the opening at ${at(reaching.cell)}` : `in reach${reaching.mob.position ? ` at ${at(reaching.mob.position.floored())}` : ''}`;
                 const why = other ? `${aMob(name)} (${threatFor(reaching.mob)?.reaction ?? 'not a melee mob'}) ${where}`
                     : `${armed ? '' : 'no weapon, '}health ${Math.round(bot.health)}, and ${aMob(name)} ${where}`;
-                const plan = n.backedAway ? null : ops.retreatPlan?.(bot, n.site, need.todo);
+                // Soak 20 (S20b, plan 1b): an opening no mob holds, no melee mob within its own reach, and blocks held: the
+                // repair first (below), also when a back-away plan exists (01:47:28: a 2-block repair, not a new column dug
+                // by hand with two zombies 2 blocks off). Once per mob, as the #580 repair first.
+                const blocksHeld = ops.repairBlocks ? ops.repairBlocks(bot) : 0;
+                const ownReach = !!reaching.mob?.position && inMeleeReach(bot, reaching.mob);
+                const firstKey = reaching.mob.id ?? name;
+                const openText = `the shelter is open at ${need.todo.map(at).join('; ')}`;
+                const repairing = !other && !heldMelee && !ownReach && blocksHeld > 0 && n.repairFirstFor !== firstKey;
+                if (repairing) {
+                    n.repairFirstFor = firstKey;
+                    line(agent, `[night] ${why}, out of its own reach: the opening is free and ${blocksHeld} block${blocksHeld === 1 ? '' : 's'} held: repairing first (${openText})`);
+                }
+                const plan = n.backedAway || repairing ? null : ops.retreatPlan?.(bot, n.site, need.todo);
                 if (plan) {
                     n.backedAway = true;
-                    line(agent, `[night] ${why}: backing away into ${at(plan.to)}`);
+                    line(agent, `[night] ${why}: backing away into ${at(plan.to)} (${openText})`);
                     startBackAway(agent, n, ops, plan, tolerateBody, BACK_AWAY_LABEL, 'backed away');
                     return 'night:inside';
                 }
@@ -2329,12 +2363,14 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                 // repair with: the repair first (below); the burrow only when a melee mob holds the opening,
                 // still reaches after that repair, or no block is held.
                 const blocks = ops.repairBlocks ? ops.repairBlocks(bot) : 0;
-                if (!other && !heldMelee && blocks > 0 && n.repairFirstFor !== mobKey) {
+                if (repairing) {
+                    // Soak 20 (S20b, 1b): said above; the repair below.
+                } else if (!other && !heldMelee && blocks > 0 && n.repairFirstFor !== mobKey) {
                     n.repairFirstFor = mobKey;
                     line(agent, `[night] ${why}, and no way to back away: the opening is free and ${blocks} block${blocks === 1 ? '' : 's'} held: repairing first`);
                 } else if (!other && ops.burrowAway && n.nightBurrowTried !== mobKey) {
                     n.nightBurrowTried = mobKey;
-                    line(agent, `[night] ${why}, and no way to back away: burrowing away from it (a step down first)`);
+                    line(agent, `[night] ${why}, and no way to back away: burrowing away from it (a step down first; ${openText})`);
                     const stopAt = meleeReach(reaching.mob) + CLOSE.margin;
                     startJob(agent, n, BURROW_LABEL, () => ops.burrowAway(bot, reaching.mob, { maxSteps: CLOSE.burrowSteps, stopAt, prefer: 'down' }), (r) => {
                         const here = burrowedInto(bot, n, ops);

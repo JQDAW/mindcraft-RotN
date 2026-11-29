@@ -26,7 +26,7 @@ import { threatFor } from './threats.js';
 import { isTreePart } from './fall_safety.js';
 import { toolAllows, allowedTool } from './rotn_sources.js';
 import { digWithin } from './pit.js';
-import { log, craftRecipe } from './skills.js';
+import { log, craftRecipe, withOffHandPickaxe } from './skills.js';
 
 /**
  * startMargin/stopMargin: blocks past the mob's blast range (mobDigging maxDistance; fallbackReach
@@ -234,14 +234,19 @@ export async function takeBurrowStep(bot, step, { craft = craftRecipe } = {}) {
         if (have() < step.seal.length) await craftMore(bot, 'dirt', step.seal.length - have(), craft);
         if (have() < step.seal.length) return { why: `only ${have()} of the ${step.seal.length} blocks to seal with` };
     }
-    for (const c of step.dig) {
-        const block = bot.blockAt(c);
-        if (isEmpty(block)) continue;
-        const equip = digEquip(bot, block);
-        const dug = await digWithin(bot, block, Infinity, equip ? { equip } : {}); // soak 14 (F2): the budget after the equip
-        if (dug !== true) return { why: `could not dig ${block.name} at ${at(c)}${dug === 'timeout' ? ' in time' : ''}` };
-        if (bot.interrupt_code) return { why: 'interrupted' };
-    }
+    // Soak 20 (S20b, 5c): the off-hand pickaxe back there right after the step's digs (withOffHandPickaxe).
+    const failed = await withOffHandPickaxe(bot, async () => {
+        for (const c of step.dig) {
+            const block = bot.blockAt(c);
+            if (isEmpty(block)) continue;
+            const equip = digEquip(bot, block);
+            const dug = await digWithin(bot, block, Infinity, equip ? { equip } : {}); // soak 14 (F2): the budget after the equip
+            if (dug !== true) return { why: `could not dig ${block.name} at ${at(c)}${dug === 'timeout' ? ' in time' : ''}` };
+            if (bot.interrupt_code) return { why: 'interrupted' };
+        }
+        return null;
+    });
+    if (failed) return failed;
     if (step.kind === 'side') await centerIn(bot, step.to);
     if (!await settleIn(bot, step.to, step.kind === 'down' ? BURROW.fallMs : 0)) return { why: `could not get into ${at(step.to)}` };
     if (step.selfSeal) {

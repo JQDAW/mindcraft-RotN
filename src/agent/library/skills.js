@@ -106,6 +106,29 @@ export async function offHandToolBack(bot) {
     }
 }
 /**
+ * Soak 20 (S20b, plan 5c): a night dig (the burrow's, the back-away's) takes the off-hand pickaxe out (offHandToolBack),
+ * and only the job's end re-armed it; the 01:47:34 death came mid back-away, with the stone pickaxe in the inventory, and
+ * lost it (Corpse Complex keeps only the main hand and the off hand). The pickaxe that was in the off hand when fn
+ * started goes back there as soon as fn ends, also when it throws. One "[hands]" line when it moved.
+ */
+export async function withOffHandPickaxe(bot, fn) {
+    const off = inv.offHand(bot);
+    const name = off && isPickaxeItem(off) ? off.name : null;
+    try {
+        return await fn();
+    } finally {
+        if (name && inv.offHand(bot)?.name !== name) {
+            const it = (bot.inventory?.items?.() ?? []).find(i => i.name === name) ?? (bot.heldItem?.name === name ? bot.heldItem : null);
+            if (it) {
+                try {
+                    await bot.equip(it, 'off-hand');
+                    console.log(`[hands] the ${name} back in the off hand after the night dig (a death keeps the off hand)`);
+                } catch (err) { console.warn(`[hands] the ${name} could not go back into the off hand (${err?.message ?? err})`); }
+            }
+        }
+    }
+}
+/**
  * #657 review 1: what rearmWeapon would do now, without a click: {moves: [{item, dest, what}], ok}, from its own
  * branches (the pickaxe to the off hand and the weapon to the main hand from the stone pickaxe on; with no pickaxe the
  * weapon in the off hand; a shield in the off hand stays; WEAPON_HAND.offHand). rearmWeapon carries out exactly these

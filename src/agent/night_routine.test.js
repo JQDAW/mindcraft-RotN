@@ -4664,3 +4664,58 @@ test('soak 16 (E3): a shelter on the ground whose leave tries all failed: the es
     assert.ok(r.agent.chat.some(l => /after 3 tries; climbing out with the escape/.test(l)), r.agent.chat.join('\n'));
     assert.ok(r.agent.chat.includes('[night] morning: climbed out of the shelter at 0, 64, 0 to 5, 64, 0 (the escape: pathfinder; dug 3, placed 0); back to work'), r.agent.chat.join('\n'));
 });
+
+// Soak 20 (S20b, plan item 1, the lead's answer 1: a and b). j:2696-2711: the burrow cell's seal at -37 was open, a zombie
+// stood 2.0 blocks away beyond it (its own melee reach is about 1.43) and a second one behind it; armed at health 20. The
+// 3-block "in reach" made the bot outmatched and dig a new column by hand (01:47:28), and both zombies came in.
+test('soak 20 (S20b, j:2700): two zombies, the nearer 2.0 blocks off beyond the open cell (out of its own reach): no back-away, the repair', async (t) => {
+    quiet(t);
+    const { mobReaching } = await import('./night_routine.js');
+    const s = heldSetup({ weapon: true, plan: true, held: 'none' });
+    const a = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) }; // 2.0 from the bot, beyond the opening
+    const b = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5) };
+    s.agent.bot.entities = { 1: s.agent.bot.entity, 7: a, 8: b };
+    s.o.meleeNear = () => [a, b];
+    s.o.mobInReach = () => a; // within the 3-block fight reach
+    s.o.mobReaches = (bot) => mobReaching(bot);
+    s.o.repairBlocks = () => 24;
+    await breachAt(s);
+    assert.equal(s.o.backs, undefined, `no back-away: ${s.agent.chat.join(' | ')}`);
+    assert.ok(!s.agent.chat.some(l => /backing away|burrowing/.test(l)), s.agent.chat.join('\n'));
+    assert.ok(s.o.repairs.length >= 1, 'the repair ran');
+    assert.equal(mobReaching(s.agent.bot), null, 'neither zombie is within its own reach');
+    // The nearer one steps into the opening's reach (1.0 m): the #580 order, as before (back away, with the open cells).
+    const s2 = heldSetup({ weapon: true, plan: true, held: 'none' });
+    const a2 = { ...a, position: new Vec3(1.5, 64, 0.5) };
+    s2.agent.bot.entities = { 1: s2.agent.bot.entity, 7: a2, 8: b };
+    s2.o.meleeNear = () => [a2, b];
+    s2.o.mobInReach = () => a2;
+    s2.o.mobReaches = (bot) => mobReaching(bot);
+    s2.o.repairBlocks = () => 24;
+    await breachAt(s2);
+    assert.equal(s2.o.backs, 1, s2.agent.chat.join('\n'));
+    assert.ok(s2.agent.chat.some(l => /^\[night\] health 20, and a zombie in reach at 1, 64, 0: backing away into -1, 64, 0 \(the shelter is open at 1, 64, 0; 1, 65, 0\)$/.test(l)), s2.agent.chat.join('\n'));
+});
+
+test('soak 20 (S20b, 1b): a melee mob counted in reach but out of its own reach, the opening free and blocks held: the repair first, before a back-away plan', async (t) => {
+    quiet(t);
+    const s = heldSetup({ weapon: true, plan: true, held: 'none' });
+    const a = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) };
+    const b = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(3.5, 64, 0.5) };
+    s.agent.bot.entities = { 1: s.agent.bot.entity, 7: a, 8: b };
+    s.o.meleeNear = () => [a, b];
+    s.o.mobInReach = () => a; // no mobReaches: the fight reach decides who reaches (as a fake ops without it)
+    s.o.repairBlocks = () => 24;
+    await breachAt(s);
+    assert.equal(s.o.backs, undefined, s.agent.chat.join('\n'));
+    assert.ok(s.agent.chat.some(l => /^\[night\] health 20, and a zombie in reach at 2, 64, 0, out of its own reach: the opening is free and 24 blocks held: repairing first \(the shelter is open at 1, 64, 0; 1, 65, 0\)$/.test(l)), s.agent.chat.join('\n'));
+    assert.ok(s.o.repairs.length >= 1);
+    // No block held: the back-away plan, as before.
+    const n = heldSetup({ weapon: true, plan: true, held: 'none' });
+    n.agent.bot.entities = { 1: n.agent.bot.entity, 7: a, 8: b };
+    n.o.meleeNear = () => [a, b];
+    n.o.mobInReach = () => a;
+    n.o.repairBlocks = () => 0;
+    await breachAt(n);
+    assert.equal(n.o.backs, 1, n.agent.chat.join('\n'));
+});

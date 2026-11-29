@@ -19,7 +19,7 @@ import { loadRotnData, PACK_VERSION, registryName, botName, getItem, mobDigging,
 import { formatName } from './rotn_names.js';
 import { toolLevels, stowCarried, describeCarried } from './rotn_sources.js';
 import { cobbleChoices } from './cobble.js';
-import { log, breakBlockAt, goToGoal, craftRecipe, equipHighestAttack } from './skills.js';
+import { log, breakBlockAt, goToGoal, craftRecipe, equipHighestAttack, withOffHandPickaxe } from './skills.js';
 import { logWeapon } from './survival_log.js';
 import { eatToHeal } from './food.js';
 import { resultCapacity, stackSizeOf } from './craft_room.js';
@@ -1042,9 +1042,14 @@ export async function backAway(bot, plan, { craft = craftRecipe } = {}) {
     const have = () => countOf(shelterItems(bot)) + countOf(softItems(bot));
     if (have() < plan.seal.length) await craftMore(bot, 'dirt', plan.seal.length - have(), craft);
     if (have() < plan.seal.length) return { why: `only ${have()} of the ${plan.seal.length} blocks to seal with (no more dirt crafted from piles)` };
-    for (const c of plan.dig) {
-        if (!isEmpty(bot.blockAt(c)) && !await breakBlockAt(bot, c.x, c.y, c.z)) return { why: `could not dig ${at(c)}` };
-    }
+    // Soak 20 (S20b, 5c): the off-hand pickaxe back there right after the digs (the death at 01:47:34 came here).
+    const failed = await withOffHandPickaxe(bot, async () => {
+        for (const c of plan.dig) {
+            if (!isEmpty(bot.blockAt(c)) && !await breakBlockAt(bot, c.x, c.y, c.z)) return { why: `could not dig ${at(c)}` };
+        }
+        return null;
+    });
+    if (failed) return failed;
     await centerIn(bot, plan.to, { timeoutMs: BACK_AWAY.centerMs });
     if (!bot.entity.position.floored().equals(plan.to)) return { why: `could not step into ${at(plan.to)}` };
     // From here on the bot is in plan.to: a seal that fails leaves it there (#470 review 3: the night
