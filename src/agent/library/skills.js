@@ -5150,8 +5150,10 @@ export async function forageNearby(bot, { max = FORAGE_RUN.max, keepGoing = () =
     // (the caller's keepGoing false, a stop, the time limit, the first target interrupted) is no miss: no refusal of the
     // spot, no Recent failure.
     if (done === 0 && failed === 0 && !exhausted) {
-        const stop = timedOut ? `the time limit of ${secsText(L.totalMs)}` : (run.aborted || bot.interrupt_code) ? 'interrupted' : 'stopped by its caller';
-        log(bot, `Foraging stopped before any block (${stop}).`);
+        const interrupted = !timedOut && (run.aborted || bot.interrupt_code);
+        const stop = timedOut ? `the time limit of ${secsText(L.totalMs)}` : interrupted ? 'interrupted' : 'stopped by its caller';
+        // Its own code: 'interrupted' is never a Recent failure (commands/index.js), 'stopped' is no nothing-ripe.
+        fail(bot, interrupted ? 'interrupted' : 'stopped', `Foraging stopped before any block (${stop}).`, null, 'forage');
     } else if (done === 0 && failed === 0) {
         const p = bot.entity?.position;
         bot.rotnForageMiss = p ? { pos: { x: p.x, y: p.y, z: p.z }, at: Date.now(), radius } : null;

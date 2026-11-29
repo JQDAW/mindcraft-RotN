@@ -139,7 +139,7 @@ test('#702 review 1: a forage stopped before it looked (keepGoing false at the s
     w.bot.output = '';
     const r = await skills.forageNearbyResult(w.bot, { keepGoing: () => false });
     assert.equal(r.ok, false);
-    assert.notEqual(r.code, 'nothing-ripe');
+    assert.equal(r.code, 'stopped');
     assert.equal(w.bot.rotnForageMiss ?? null, null, 'no spot to refuse');
     assert.match(w.bot.output, /Foraging stopped before any block \(stopped by its caller\)\./);
     assert.equal(forageCanRun({ bot: w.bot }), null, 'the next !forage runs');
@@ -154,7 +154,7 @@ test('#702 review 1: the first target interrupted is no miss either; the targets
     w.bot.output = '';
     const r = await skills.forageNearbyResult(w.bot);
     assert.equal(r.ok, false);
-    assert.notEqual(r.code, 'nothing-ripe', w.bot.output);
+    assert.equal(r.code, 'interrupted', w.bot.output);
     assert.equal(w.bot.rotnForageMiss ?? null, null);
     assert.match(w.bot.output, /Foraging stopped before any block \(interrupted\)\./);
     // Nothing in the radius at all: the miss, as before.
