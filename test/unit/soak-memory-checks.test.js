@@ -681,6 +681,27 @@ test('soak 20 (#701): after agenda done, the standing goal\'s "step X started" i
     assert.deepEqual(r.missesFirst.map(m => [m.t, m.said]), [['01:57:44', 'shelter_blocks']]);
 });
 
+test('#705 review 2: `Agenda: active, step X` against the open standing-goal step X is a miss (the agenda is done); `done (…), step X` still matches', () => {
+    const lines = [
+        REL20,
+        F20('01:54:12', 'Agenda: done (before night it still keeps the shelter blocks), step weapon (hold a weapon for the night); done: rocks, sticks'),
+        F20('01:54:30', 'Agenda: active, step weapon (hold a weapon for the night); done: rocks, sticks'),
+        F20('01:55:00', 'Agenda: active, step food (have food for the night); done: rocks'), // control: another step, a miss as before
+    ];
+    const chat = chatOf(lines, [
+        SV('00:39:47', 'agenda step cobblestone done'), SV('00:39:47', 'agenda done'),
+        SV('01:51:07', 'agenda standing goal started (day 2)'),
+        SV('01:53:15', 'agenda step weapon started: hold a weapon for the night'),
+    ]);
+    const r = memoryFactsCheck(J(lines), chat);
+    assert.deepEqual(r.byField.agenda, { match: 1, miss: 2, unverifiable: 0, trivial: 0 });
+    assert.deepEqual(r.missesFirst.map(m => [m.t, m.said]), [['01:54:30', 'weapon'], ['01:55:00', 'food']]);
+    // control: before the agenda finished, `active, step weapon` after `step weapon started` matches
+    const early = [REL20, F20('00:30:30', 'Agenda: active, step weapon (hold a weapon for the night); done: rocks, sticks')];
+    const r2 = memoryFactsCheck(J(early), chatOf(early, [SV('00:30:00', 'agenda step weapon started: hold a weapon for the night')]));
+    assert.deepEqual(r2.byField.agenda, { match: 1, miss: 0, unverifiable: 0, trivial: 0 });
+});
+
 test('soak 20 (#701): a later job\'s count before it takes off the cobble crafts between the facts line and the job\'s start; other changes there make it no evidence', () => {
     const craft = (time, item, have) => [L20(time, `Cobblestone from your rocks: 1 ${item} (4 pyrotech_compat:rock_igneous:7 each).`),
         L20(time, `Successfully crafted ${item} from your pyrotech_compat:rock_igneous:7 rocks, you now have ${have} ${item}.`)];

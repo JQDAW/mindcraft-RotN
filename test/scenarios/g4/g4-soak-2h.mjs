@@ -270,7 +270,8 @@ export default {
         // time, as on T, is unfed: #694 re-review 2), with no bot gone, no agent exit and no unit restart after it, and no
         // eat seen. It is never counted as fed, and it fails nothing by itself: the check fails only on an unfed line. Any
         // other short window is unfed as before. An eat in the short window counts up to the run's end or eatWithinMinutes
-        // after the line, whichever comes first (#694 re-review 3).
+        // after the line, whichever comes first (#694 re-review 3), and only when the line and the eat both have a time
+        // (#695 review 2).
         const lows = sv.food.filter((f) => f.reason === 'low');
         const want = Math.max(1, Number(p.eatWithinMinutes));
         const endedAt = startedAt + minutes * MIN;
@@ -278,20 +279,26 @@ export default {
         const ateAt = (a) => timeOf.get(a.at + 1);
         const fullRun = !left && minutes >= p.durationMinutes - 0.01;
         // #694 re-review 1: a unit restart is an exit too, though it may log no [agent_process] line (an OOM kill): a later
-        // "Starting mindcraft-rotn@" line in the journal, or an NRestarts change seen at a sample at or after the line.
+        // "Starting mindcraft-rotn@" line in the journal, or an NRestarts change seen at a sample at or after the line: any
+        // change between two consecutive samples, not only the first one (#695 review 1).
+        // Exits and restart lines count only up to the final read (`out`): the runner stops the unit after it, so its own
+        // stop ("Stopping mindcraft-rotn@", then "Agent process exited with code 0") is not in `out`. A saved driver.log
+        // has those lines at its end; an offline tool that re-judges one must cut it at "Stopping mindcraft-rotn@", or the
+        // runner's stop reads as an agent exit after every late low line (#695 review 3).
         const restartLines = out.flatMap((l, at) => (at > 0 && /^Starting mindcraft-rotn@\S+\.service/.test(l) ? [at] : []));
         const nrSamples = samples.filter((x) => x.nRestarts !== null && x.nRestarts !== undefined);
-        const nrChangeMin = nrSamples.find((x) => x.nRestarts !== nrSamples[0]?.nRestarts)?.min ?? null;
+        const nrChangeMins = nrSamples.flatMap((x, i) => (i > 0 && x.nRestarts !== nrSamples[i - 1].nRestarts ? [x.min] : []));
         const exitAfter = (l, t) => exits.some((x) => x.at > l.at) || restartLines.some((at) => at > l.at)
-            || (nrChangeMin !== null && (!Number.isFinite(t) || nrChangeMin >= (t - startedAt) / MIN));
+            || nrChangeMins.some((m) => !Number.isFinite(t) || m >= (t - startedAt) / MIN);
         const judged = lows.map((l) => {
             const next = sv.food.filter((f) => f.at > l.at).slice(0, want);
             if (next.length === want) return { l, verdict: sv.ate.some((a) => a.at > l.at && a.at <= next.at(-1).at) ? 'fed' : 'unfed' };
-            // The window reaches the end of what was read: an eat up to the run's end, and within eatWithinMinutes of the
-            // line when its time is known, counts.
+            // The window reaches the end of what was read: an eat up to the run's end and within eatWithinMinutes of the
+            // line counts. Both times must be known (#695 review 2): with no line time (as on T) or no eat time, the eat
+            // may be past the window, so it is not this line's eat.
             const t = timeOf.get(l.at + 1);
-            const bound = Number.isFinite(t) ? Math.min(endedAt, t + want * MIN) : endedAt;
-            if (sv.ate.some((a) => a.at > l.at && !(ateAt(a) > bound))) return { l, verdict: 'fed' };
+            const bound = Number.isFinite(t) ? Math.min(endedAt, t + want * MIN) : null;
+            if (bound !== null && sv.ate.some((a) => a.at > l.at && Number.isFinite(ateAt(a)) && ateAt(a) <= bound)) return { l, verdict: 'fed' };
             const beforeEnd = Number.isFinite(t) ? Math.max(0, (endedAt - t) / 1000) : null;
             const cutByEnd = fullRun && !exitAfter(l, t) && beforeEnd !== null && beforeEnd <= want * 60;
             return { l, next: next.length, beforeEnd, verdict: cutByEnd ? 'undecided' : 'unfed' };
