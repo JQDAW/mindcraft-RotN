@@ -31,7 +31,7 @@ test('soak 20 (S20b, 5c): withOffHandPickaxe puts the off-hand pickaxe a dig too
     // The off hand held no pickaxe (a weapon, or nothing): nothing moves.
     const c = fakeWorld({ at: new Vec3(0, 64, 0), slots: { [SLOT.OFF_HAND]: ['spartanweaponry:club_wood', 1], 10: ['stone_pickaxe', 1] } });
     __setRegistryForTest(c.bot.registry);
-    await skills.withOffHandPickaxe(c.bot, async () => null);
+    await skills.withOffHandPickaxe(c.bot, () => Promise.resolve(null));
     assert.equal(offName(c), 'spartanweaponry:club_wood');
 });
 
