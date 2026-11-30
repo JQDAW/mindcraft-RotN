@@ -72,7 +72,8 @@ test('S18c E: a rock pile that gives nothing: a [collect] journal line carries t
 test('S18c F dl:2160, dl:2636: the count says it is now\'s (new crafts included) and how many short; the checker\'s "shelter blocks N of 14" stays', (t) => {
     quiet(t);
     const mem = (n) => {
-        const w = fakeWorld({ slots: n ? { 9: ['undergroundbiomes:metamorphic_cobble', n] } : {} });
+        // Soak 20 (S20c-1): with a pickaxe (with none, the count is the dirt one, as the standing goal's).
+        const w = fakeWorld({ slots: { 10: ['stone_pickaxe', 1], ...(n ? { 9: ['undergroundbiomes:metamorphic_cobble', n] } : {}) } });
         __setRegistryForTest(w.bot.registry);
         return buildMemory({ bot: w.bot }, { facts: emptyFacts() });
     };

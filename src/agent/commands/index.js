@@ -57,6 +57,9 @@ export function commandExists(commandName) {
     return commandMap[commandName] !== undefined;
 }
 
+/** Soak 20 (S20c-1): a name the registry knows, as an item or a block. */
+const knownName = (n) => getItemId(n) != null || getBlockId(n) != null;
+
 /**
  * Converts a string into a boolean.
  * @param {string} input
@@ -154,7 +157,9 @@ export function parseCommandMessage(message) {
             case 'BlockName':
             case 'BlockOrItemName':
             case 'ItemName':
-                if (arg.endsWith('plank') || arg.endsWith('seed'))
+                // Soak 20 (S20c-1, plan item 4; j:2392-2419): only when the name as given is no known item or block and its
+                // plural is ("dynamictrees:spruceseed" became "spruceseeds", "Invalid item type", 3 discards in a row).
+                if ((arg.endsWith('plank') || arg.endsWith('seed')) && !knownName(arg) && knownName(arg + 's'))
                     arg += 's'; // add 's' to for common mistakes like "oak_plank" or "wheat_seed"
             case 'string':
                 break;
