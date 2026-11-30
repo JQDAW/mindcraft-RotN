@@ -11,11 +11,11 @@ import { nightPhase, nightRoutineActive, minutesToSunset, SHELTER_LEAD_MIN } fro
 import { deathSpotBlocked } from '../library/death_report.js';
 import * as world from '../library/world.js';
 import { threatFor, hurtBy, hasWeapon } from '../library/threats.js';
-import { mayBelongToPlayer, retaliationRisk, knownBases, isHuntableAnimal, tooWeakToHunt, HUNT_MIN_FOOD } from '../library/hunting.js';
+import { mayBelongToPlayer, retaliationRisk, knownBases, isHuntableAnimal, isAnimal, tooWeakToHunt, HUNT_MIN_FOOD } from '../library/hunting.js';
 import { threatOf } from '../../../packages/rotn-data/index.js';
 import { parseStandOn } from '../library/stand_on.js';
 import { placeHereResult, placeHereRefusal } from '../library/escape.js';
-import { craftRecipeCanRun, noteResult, attackCanRun, attackTexts, forageCanRun } from './preconditions.js';
+import { craftRecipeCanRun, noteResult, attackCanRun, attackTexts, forageCanRun, inventoryFull } from './preconditions.js';
 import { sightRange, rangeText, nearestOfKind, noteSearchFind, noteSearchMiss, missText, isAnimalKind } from '../library/entity_search.js';
 
 /** Soak 14 (F2): the least a model's collect gets before dusk (it ends by the night routine otherwise). */
@@ -732,6 +732,9 @@ export const actionsList = [
                 skills.log(agent.bot, attackTexts.provokedOnly(type));
                 return;
             }
+            // Soak 20 (S20c-1, plan 5a): a hunt that runs with a full inventory (food low, a giver's, or one that hurt the bot)
+            // says the drops fall; #710 review 5: after the provoked-only return (no warning before "Not attacking").
+            if (mob && isAnimal(mob) && inventoryFull(agent.bot)) skills.log(agent.bot, attackTexts.dropsWillFall(type));
             // G4 #5 (the lead's hard rule for the live server): never an animal that may belong to a
             // player (unknown metadata, a name tag, tamed, leashed, ridden, saddled or dyed, near
             // player-built blocks or a known base). #422 review 2: every target that is not a hostile

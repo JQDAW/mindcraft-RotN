@@ -14,6 +14,7 @@ import { isSturdy, placeableDirt } from './library/night.js';
 import { carriedItems } from './library/rotn_names.js';
 import { isWeaponItem } from './library/threats.js';
 import { offHand } from './library/inventory_view.js';
+import { toolLevels } from './library/rotn_sources.js';
 
 /**
  * The profile's "memory" key (history.js): "code" builds $MEMORY here; "summary" (or none: upstream's profiles) keeps
@@ -254,8 +255,18 @@ function reservesLine(bot) {
     try { dirt = placeableDirt(items); } catch { dirt = 0; }
     // Soak 18 S18c (F; dl:751, 2160, 2636, 2692): four times the model added a block it had just made to this count,
     // which already held it, or called 13 of 14 topped up. The prefix "shelter blocks N of 14" stays (the checker's).
-    const short = SHELTER_HOLD - sturdy;
-    parts.push(`shelter blocks ${sturdy} of ${SHELTER_HOLD} (stone or cobble${short > 0 ? `; ${short} short` : ''}; counted now, new crafts included)${dirt ? `, dirt ${dirt}` : ''}`);
+    // Soak 20 (S20c-1; #701 review 5, j:2776 vs the standing goal): with no pickaxe the shelter is dirt, and the standing
+    // goal counts dirt (agenda.reserveHave: "you have 32; dirt (no pickaxe yet)") while this line said "0 of 14 (stone or
+    // cobble; 14 short) … dirt 32". Now the same count, the same kind (placeableDirt: dirt blocks and piles / 4).
+    let pick = true;
+    try { pick = toolLevels(bot, 'pickaxe').length > 0; } catch { pick = true; }
+    if (!pick) {
+        const shortDirt = SHELTER_HOLD - dirt;
+        parts.push(`shelter blocks ${dirt} of ${SHELTER_HOLD} (dirt: no pickaxe yet${shortDirt > 0 ? `; ${shortDirt} short` : ''}; counted now, new crafts included)${sturdy ? `, stone or cobble ${sturdy}` : ''}`);
+    } else {
+        const short = SHELTER_HOLD - sturdy;
+        parts.push(`shelter blocks ${sturdy} of ${SHELTER_HOLD} (stone or cobble${short > 0 ? `; ${short} short` : ''}; counted now, new crafts included)${dirt ? `, dirt ${dirt}` : ''}`);
+    }
     if (Number.isFinite(bot?.food)) {
         const held = heldFoodPoints(bot);
         const need = nightFoodNeed({ food: bot.food, saturation: bot.foodSaturation ?? 0 });
