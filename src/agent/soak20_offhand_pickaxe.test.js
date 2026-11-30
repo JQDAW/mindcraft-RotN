@@ -93,12 +93,12 @@ test('#708 review 6 (guard): a back-away whose dig takes the off-hand pickaxe ha
 // #708 round 2 review 1: the action boundary (action_manager.runAction -> hands.handsBefore) stowed the off-hand pickaxe
 // at the start of every non-mode action, the burrow's and the back-away's too: at 01:47:34 both pickaxes were in the
 // inventory. The night's escapes and repairs keep it in the off hand now; other actions still stow it.
-test('#708 round 2 review 1: through the real action boundary, the night escapes keep the off-hand pickaxe; the repair (round 3, develop\'s) and other actions stow it', async (t) => {
+test('#708 round 2 review 1, S20c-2: through the real action boundary, the night escapes and the repair keep the off-hand pickaxe; other actions stow it', async (t) => {
     quiet(t);
     const { ActionManager } = await import('./action_manager.js');
     const { REPAIR_LABEL, BACK_AWAY_LABEL, POCKET_LABEL, BURROW_LABEL } = await import('./library/night.js');
     const { KEEP_OFF_HAND } = await import('./library/hands.js');
-    assert.deepEqual([...KEEP_OFF_HAND].sort(), [BACK_AWAY_LABEL, BURROW_LABEL, POCKET_LABEL].sort());
+    assert.deepEqual([...KEEP_OFF_HAND].sort(), [REPAIR_LABEL, BACK_AWAY_LABEL, BURROW_LABEL, POCKET_LABEL].sort());
     const atStart = async (label) => {
         const w = fakeWorld({ at: new Vec3(0, 64, 0), slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 24] } });
         __setRegistryForTest(w.bot.registry);
@@ -109,13 +109,12 @@ test('#708 round 2 review 1: through the real action boundary, the night escapes
         return seen;
     };
     t.after(() => __setRegistryForTest(null));
-    for (const label of [BURROW_LABEL, BACK_AWAY_LABEL, POCKET_LABEL]) assert.equal(await atStart(label), 'stone_pickaxe', `${label}: kept in the off hand`);
-    assert.equal(await atStart(REPAIR_LABEL), null, 'the repair: stowed, as on develop (round 3 review 1)');
+    for (const label of [REPAIR_LABEL, BURROW_LABEL, BACK_AWAY_LABEL, POCKET_LABEL]) assert.equal(await atStart(label), 'stone_pickaxe', `${label}: kept in the off hand`);
     assert.equal(await atStart('action:collectBlocks'), null, 'another action: stowed for the tool choosers, as before');
 });
 
-// #708 round 3 review 1 (the lead): the repair stows the pickaxe as on develop, so its breaks through breakBlockAt (whose
-// tool choice reads items() only) still clear cobblestone with a pickaxe that was only in the off hand.
+// #708 round 3 review 1 (the lead): the repair's breaks through breakBlockAt (whose tool choice reads items() only) clear
+// cobblestone with a pickaxe that was only in the off hand (round 3: by the stow; S20c-2: breakBlockAt's fallback).
 test('#708 round 3 review 1: clearSpace on cobblestone through the repair action, the pickaxe only in the off hand: broken', async (t) => {
     quiet(t);
     const { ActionManager } = await import('./action_manager.js');
@@ -150,4 +149,55 @@ test('#708 round 3 review 3: through ActionManager and takeBurrowStep, the off h
     }, { timeout: 0 });
     assert.ok(tookIt >= 1, 'a dig took it');
     assert.equal(atDeath, 'stone_pickaxe');
+});
+
+// S20c-2 (#708 round 3 review 1 (b)): breakBlockAt takes an off-hand pickaxe itself for a block nothing in items() can
+// harvest and puts it back right after the dig, so the repair keeps it in the off hand (a death mid repair keeps it).
+test('S20c-2: a repair breaks cobblestone with the pickaxe only in the off hand, and the off hand holds it right after the break (a death there keeps it)', async (t) => {
+    const lines = [];
+    quiet(t, lines);
+    const { ActionManager } = await import('./action_manager.js');
+    const { REPAIR_LABEL } = await import('./library/night.js');
+    const { clearSpace } = await import('./library/shelter.js');
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'cobblestone' }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 24] } });
+    useRegistry(t, w.bot);
+    const manager = new ActionManager({ bot: w.bot, clearBotLogs() {}, cleanKill() {} });
+    let ok = null, atStart = null, atDeath = null;
+    await manager.runAction(REPAIR_LABEL, async () => {
+        atStart = offName(w);
+        ok = await clearSpace(w.bot, new Vec3(0, 65, 0));
+        atDeath = offName(w); // a death here: before handsAfter's re-arm
+    }, { timeout: 0 });
+    assert.equal(atStart, 'stone_pickaxe', 'kept at the boundary');
+    assert.equal(ok, true);
+    assert.equal(w.bot.blockAt(new Vec3(0, 65, 0)).name, 'air');
+    assert.equal(atDeath, 'stone_pickaxe');
+    assert.ok(lines.some(l => /^\[hands\] the stone_pickaxe from the off hand to break cobblestone/.test(l)), lines.join('\n'));
+});
+
+test('S20c-2: breakBlockAt\'s fallback: a full inventory swaps the pickaxe in and back; a block the hand can break and a block no tool held can break take nothing', async (t) => {
+    quiet(t);
+    // A full inventory: the pickaxe swapped into the main hand (the dirt to the off hand), and back after the dig.
+    const full = {};
+    for (let s = 9; s <= 44; s++) full[s] = ['dirt', 64];
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'cobblestone' }, slots: { ...full, [SLOT.OFF_HAND]: ['stone_pickaxe', 1] } });
+    useRegistry(t, w.bot);
+    assert.equal(await skills.breakBlockAt(w.bot, 0, 65, 0), true);
+    assert.equal(w.bot.blockAt(new Vec3(0, 65, 0)).name, 'air');
+    assert.equal(offName(w), 'stone_pickaxe', 'swapped back');
+    // Dirt: the hand breaks it; the pickaxe stays in the off hand, untouched.
+    const d = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'dirt' }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 4] } });
+    __setRegistryForTest(d.bot.registry);
+    let equips = 0;
+    const equip = d.bot.equip;
+    d.bot.equip = (...a) => { equips++; return equip.apply(d.bot, a); };
+    assert.equal(await skills.breakBlockAt(d.bot, 0, 65, 0), true);
+    assert.equal(offName(d), 'stone_pickaxe');
+    assert.equal(equips, 0, 'no click for dirt');
+    // No pickaxe anywhere: cobblestone stays, as before.
+    const n = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'cobblestone' }, slots: { [SLOT.OFF_HAND]: ['shield', 1], 36: ['dirt', 4] } });
+    __setRegistryForTest(n.bot.registry);
+    assert.equal(await skills.breakBlockAt(n.bot, 0, 65, 0), false);
+    assert.equal(n.bot.blockAt(new Vec3(0, 65, 0)).name, 'cobblestone');
+    assert.equal(offName(n), 'shield');
 });

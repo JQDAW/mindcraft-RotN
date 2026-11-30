@@ -49,7 +49,9 @@ export function bindDamageRecord(bot) {
             bot.lastDamageCause = fell ? 'fall' : starving ? 'starving' : null;
             // #708 round 4 review 1: every mob-like drop is kept (the repair's abort asks "any since it started", not only
             // the last drop, which a 1-point tick after the hit would hide).
-            if (!bot.lastDamageCause && mobLikeHurt(bot)) bot.lastMobHitAt = now;
+            // #708 round 5 nit 3: a throwing check (bot.blockAt for the lava test) must not skip prevHealth below.
+            try { if (!bot.lastDamageCause && mobLikeHurt(bot)) bot.lastMobHitAt = now; }
+            catch (err) { console.warn(`[damage] the mob-hit check failed (${err?.message ?? err}); the drop is not counted as a mob's hit`); }
         }
         prevHealth = bot.health;
     });

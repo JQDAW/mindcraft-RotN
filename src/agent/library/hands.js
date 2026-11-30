@@ -12,7 +12,7 @@
 import { offHandToolBack, rearmWeapon, rearmNeeds, isPickaxeItem } from './skills.js';
 import { clearCursor, returnGrid } from './inventory_sync.js';
 import * as inv from './inventory_view.js';
-import { BACK_AWAY_LABEL, POCKET_LABEL, BURROW_LABEL } from './night.js';
+import { REPAIR_LABEL, BACK_AWAY_LABEL, POCKET_LABEL, BURROW_LABEL } from './night.js';
 import { SETTLE_MS } from './death_report.js';
 import { usesLeft } from './pickaxe.js';
 
@@ -50,9 +50,10 @@ function watchToolBreak(bot, tool, block) {
  * keeps the main hand and the off hand). Their digs take it themselves (the bot.dig wrapper, pit.digWithin) and put it
  * back (skills.withOffHandPickaxe); rearmWeapon after the job, as for every action.
  */
-// #708 round 3 review 1 (the lead): not the repair (develop's stow): its breaks go through breakBlockAt, whose tool
-// choice (equipForBlock) reads items() only and cannot see an off-hand pickaxe (cobble in an open cell stayed).
-export const KEEP_OFF_HAND = new Set([BACK_AWAY_LABEL, BURROW_LABEL, POCKET_LABEL]);
+// #708 round 3 review 1 took the repair out (its breaks go through breakBlockAt, whose equipForBlock reads items() only:
+// cobble in an open cell stayed). S20c-2: breakBlockAt takes the off-hand pickaxe itself for a block nothing in items()
+// can harvest and puts it back right after, so the repair keeps it too (a death mid repair lost it, as on develop).
+export const KEEP_OFF_HAND = new Set([REPAIR_LABEL, BACK_AWAY_LABEL, BURROW_LABEL, POCKET_LABEL]);
 
 export function handsBefore(bot, label = 'an action') {
     if (!inv.slotCount(bot)) return null;

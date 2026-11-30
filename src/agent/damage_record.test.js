@@ -44,3 +44,18 @@ test('#453 review 1: food 0 and 1 damage is starving; a death clears the cause',
     bot.emit('death');
     assert.deepEqual([bot.lastDamageTime, bot.lastDamageTaken, bot.lastDamageCause], [0, 0, null]);
 });
+
+// #708 round 5 nit 3: the mob-hit check reads bot.blockAt (the lava test); when it throws, the drop is still recorded and
+// prevHealth still moves on (the next event at the same health is no second drop).
+test('#708 round 5 nit 3: a throwing mob-hit check does not stop the health event: the drop recorded once, no mob hit', (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const { bot, hurt } = fakeBot();
+    bot.blockAt = () => { throw new Error('chunk not loaded'); };
+    assert.doesNotThrow(() => hurt(6));
+    assert.equal(bot.lastDamageTaken, 6);
+    assert.equal(bot.lastMobHitAt, 0, 'not counted as a mob hit');
+    const at = bot.lastDamageTime;
+    bot.lastDamageTime = at - 1;
+    bot.emit('health'); // the same health again (food or saturation changed)
+    assert.equal(bot.lastDamageTime, at - 1, 'no second drop: prevHealth moved on');
+});

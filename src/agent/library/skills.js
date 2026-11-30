@@ -3597,23 +3597,51 @@ export async function breakBlockAt(bot, x, y, z) {
             await bot.tool.equipForBlock(block);
             const itemId = bot.heldItem ? bot.heldItem.type : null
             if (!block.canHarvest(itemId)) {
+                // Soak 20 (S20c-2, #708 round 3 review 1 (b)): equipForBlock (mineflayer-tool) reads items() (slots 9-44)
+                // only, so a pickaxe kept in the off hand (the night's jobs, hands.KEEP_OFF_HAND) was never chosen and
+                // cobble or stone stayed. It is taken into the hand for this dig and put back into the off hand right
+                // after it (withOffHandPickaxe: a death later in the job keeps it).
+                const off = inv.offHand(bot);
+                if (off && isPickaxeItem(off) && block.canHarvest(off.type)) {
+                    return await withOffHandPickaxe(bot, async () => {
+                        if (!await offHandPickInHand(bot, off.name)) {
+                            log(bot, `Don't have right tools to break ${block.name}.`);
+                            return false;
+                        }
+                        console.log(`[hands] the ${off.name} from the off hand to break ${block.name}`);
+                        return await digBlockAt(bot, block, x, y, z);
+                    });
+                }
                 log(bot, `Don't have right tools to break ${block.name}.`);
                 return false;
             }
         }
-        try { await bot.dig(block, true); }
-        catch (err) {
-            const name = toolProgressionBlock(err);
-            if (!name) throw err;
-            log(bot, `Cannot break the block at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}: ${betterToolText(name, block)}`);
-            return false;
-        }
-        log(bot, `Broke ${block.name} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
+        return await digBlockAt(bot, block, x, y, z);
     }
     else {
         log(bot, `Skipping block at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)} because it is ${block.name}.`);
         return false;
     }
+}
+/** S20c-2: the off-hand pickaxe out of the off hand (offHandToolBack) and into the main hand; whether it is held. */
+async function offHandPickInHand(bot, name) {
+    try { await offHandToolBack(bot); } catch { /* checked below */ }
+    if (bot.heldItem?.name === name) return true;
+    const pick = inv.view(bot).usable.find(i => i.name === name);
+    if (!pick) return false;
+    try { await bot.equip(pick, 'hand'); } catch { return false; }
+    return bot.heldItem?.name === name;
+}
+/** breakBlockAt's dig with the held item: the Tool Progression refusal said, false; true when dug. */
+async function digBlockAt(bot, block, x, y, z) {
+    try { await bot.dig(block, true); }
+    catch (err) {
+        const name = toolProgressionBlock(err);
+        if (!name) throw err;
+        log(bot, `Cannot break the block at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}: ${betterToolText(name, block)}`);
+        return false;
+    }
+    log(bot, `Broke ${block.name} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
     return true;
 }
 
