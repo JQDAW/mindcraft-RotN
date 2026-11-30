@@ -36,16 +36,25 @@ test('S20c-1: the upstream fix still applies where it helps (wheat_seed -> wheat
     assert.match(bad, /^Invalid item type: nosuchmod:fooseed\./, 'not "fooseeds"');
 });
 
+// #710 review 2: the "!knownName(arg)" half: a name the registry knows stays as typed even when its plural is known too.
+test('#710 review 2: a known seed name whose plural is also known stays as typed (testmod:fooseed, not testmod:fooseeds)', (t) => {
+    quiet(t);
+    const w = fakeWorld({ slots: { 9: ['testmod:fooseed', 5], 10: ['testmod:fooseeds', 5] } });
+    useRegistry(t, w.bot);
+    assert.deepEqual(parseCommandMessage('!discard("testmod:fooseed", 5)'), { commandName: '!discard', args: ['testmod:fooseed', 5] });
+    assert.deepEqual(parseCommandMessage('!discard("testmod:fooseeds", 5)'), { commandName: '!discard', args: ['testmod:fooseeds', 5] });
+});
+
 // ---- item 5a: j:2628-2634 (01:15:56): a hen killed with a full inventory, "Dropped the animania:raw_prime_chicken" ----
 const HEN = 'animania:hen_rhode_island_red';
-function fullWorld({ food = 18, foodHeld = true, free = 0 } = {}) {
+function fullWorld({ food = 18, foodHeld = true, free = 0, name = HEN, x = 2 } = {}) {
     const slots = {};
     for (let i = 9; i <= 44; i++) slots[i] = ['cobblestone', 64];
     slots[36] = ['spartanweaponry:club_wood', 1];
     if (foodHeld) slots[10] = ['bread', 4];
     for (let k = 0; k < free; k++) delete slots[20 + k];
     const w = fakeWorld({ at: new Vec3(0, 64, 0), food, slots, timeOfDay: 1000 });
-    w.addEntity({ name: HEN, type: 'mob', position: new Vec3(2, 64, 0), metadata: {} });
+    w.addEntity({ name, type: 'mob', position: new Vec3(x, 64, 0), metadata: {} });
     return w;
 }
 const agentFor = (bot, runs = []) => ({
@@ -58,7 +67,7 @@ test('S20c-1 (j:2628): a full inventory and food not low: the model\'s hunt is r
     const w = fullWorld();
     useRegistry(t, w.bot);
     assert.deepEqual(attackCanRun({ bot: w.bot }, HEN), { code: 'inventory-full', why: attackTexts.inventoryFull(HEN) });
-    assert.match(attackTexts.inventoryFull(HEN), /^Not hunting animania:hen_rhode_island_red: your inventory is full \(no free slot\), so its meat would drop on the ground\. !discard something you do not need first, then hunt\.$/);
+    assert.match(attackTexts.inventoryFull(HEN), /^Not hunting animania:hen_rhode_island_red: your inventory is full \(no free slot\), so its drops would fall on the ground\. !discard something you do not need first, then hunt\.$/);
     const runs = [];
     const reply = await executeCommand(agentFor(w.bot, runs), `!attack("${HEN}")`);
     assert.deepEqual(runs, [], 'nothing ran');
@@ -77,11 +86,47 @@ test('S20c-1 (the lead\'s answer): food at EAT_NOW_AT or lower, or none held: th
     const runs = [];
     const reply = await executeCommand(agentFor(low.bot, runs), `!attack("${HEN}")`);
     assert.deepEqual(runs, ['action:attack'], 'the perform ran');
-    assert.ok(reply.includes(attackTexts.meatWillDrop(HEN)), reply);
-    assert.match(attackTexts.meatWillDrop(HEN), /^Warning: your inventory is full \(no free slot\): the animania:hen_rhode_island_red's meat will drop on the ground unless you free a slot first\.$/);
+    assert.ok(reply.includes(attackTexts.dropsWillFall(HEN)), reply);
+    assert.match(attackTexts.dropsWillFall(HEN), /^Warning: your inventory is full \(no free slot\): the animania:hen_rhode_island_red's drops will fall on the ground unless you free a slot first\.$/);
     const none = fullWorld({ food: 18, foodHeld: false });
     __setRegistryForTest(none.bot.registry);
     assert.equal(attackCanRun({ bot: none.bot }, HEN), null, 'no food held');
+});
+
+// #710 review 1 (blocking): an animal that hurt the bot (a pecking hen, a biting wolf, #652) is fought back with a full
+// inventory, as too-weak and provoked-only allow; review 6: provoked-only is said before inventory-full.
+test('#710 review 1: a full inventory, food 18, bread held: a hen or a wolf that just hurt the bot is not refused (fought back); one that did not: refused', async (t) => {
+    quiet(t);
+    for (const name of [HEN, 'wolf']) {
+        const w = fullWorld({ name, x: 1 });
+        useRegistry(t, w.bot);
+        w.bot.lastDamageTime = Date.now();
+        assert.equal(attackCanRun({ bot: w.bot }, name), null, `${name}: just hurt the bot at 1 block`);
+        // The fight itself is not this test's (the fake has no pvp): the perform's output up to it.
+        const runs = [];
+        const agent = agentFor(w.bot, runs);
+        const run = agent.actions.runAction;
+        agent.actions.runAction = (label, fn) => run(label, async () => { try { await fn(); } catch { /* the fight */ } });
+        const reply = await executeCommand(agent, `!attack("${name}")`);
+        assert.deepEqual(runs, ['action:attack'], `${name}: the perform ran`);
+        assert.ok(reply.includes(attackTexts.dropsWillFall(name)), reply);
+    }
+    const calm = fullWorld({ name: HEN, x: 1 });
+    __setRegistryForTest(calm.bot.registry);
+    assert.equal(attackCanRun({ bot: calm.bot }, HEN)?.code, 'inventory-full', 'not hurt: refused');
+});
+
+test('#710 review 5, 6: a provoked-only animal (a wolf) that did not hurt the bot, with a full inventory: provoked-only, with no drops warning before it', async (t) => {
+    quiet(t);
+    const { actionsList } = await import('./commands/actions.js');
+    const w = fullWorld({ name: 'wolf' });
+    useRegistry(t, w.bot);
+    assert.deepEqual(attackCanRun({ bot: w.bot }, 'wolf'), { code: 'provoked-only', why: attackTexts.provokedOnly('wolf') });
+    // The perform itself (a caller past canRun): the provoked-only refusal and no warning.
+    const r = await actionsList.find(c => c.name === '!attack').perform(agentFor(w.bot), 'wolf');
+    const out = typeof r === 'string' ? r : r?.message ?? '';
+    assert.ok(out.includes(attackTexts.provokedOnly('wolf')), out);
+    assert.ok(!out.includes(attackTexts.dropsWillFall('wolf')), out);
 });
 
 // ---- item 5b: j:291, j:489 (00:34, before any death): two jump-and-place failures with no detail in the journal ----
@@ -97,6 +142,23 @@ test('S20c-1 (j:291, j:489): a jump-and-place whose block does not stay logs one
     const line = lines.find(l => l.startsWith('[place] '));
     assert.ok(line, lines.join('\n'));
     assert.match(line, /^\[place\] the jump-and-place of log at 0, 64, 0 did not take: held log in slot 36 \(hotbar 0\): 4 before, 4 after; against dirt at 0, 63, 0 \(face up\); the place sent at y \d+\.\d\d \((on the ground|in the air)\); now air at 0, 64, 0, the feet at /);
+});
+
+// #710 review 4: pillarUp's "placed, but the feet did not land on it": the line says the block was placed.
+test('#710 review 4: a jump-and-place whose block stayed but the feet did not land on it: the [place] line says so (not "did not take")', async (t) => {
+    const lines = [];
+    quiet(t, lines);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), ground: [{ below: 64, block: 'dirt' }], slots: { 36: ['log', 4] }, timeOfDay: 1000 });
+    useRegistry(t, w.bot);
+    // Placed, and the bot knocked up and over (a mob's hit): the feet are not on it when the landing wait ends.
+    w.bot.placeBlock = () => { w.world.set(new Vec3(0, 64, 0), 'log'); w.bot.entity.position = new Vec3(3.5, 67, 0.5); return Promise.resolve(); };
+    const r = await placeHereResult(w.bot, 'log');
+    assert.deepEqual([r.ok, r.code], [false, 'jump-failed']);
+    assert.match(r.why, /placed, but the feet did not land on it/);
+    const line = lines.find(l => l.startsWith('[place] '));
+    assert.ok(line, lines.join('\n'));
+    assert.match(line, /^\[place\] the jump-and-place of log at 0, 64, 0 placed the block, but the feet did not land on it: held log in slot 36 /);
+    assert.match(line, /; now log at 0, 64, 0, the feet at /);
 });
 
 // ---- soak 20 (#701 review 5; j:2776, the facts at 01:51:16 vs the standing goal at 01:51:44): no pickaxe, the same count ----

@@ -132,13 +132,14 @@ export const attackTexts = {
     provokedOnly: (type) => `Not attacking ${type}: it attacks only when hurt, and it has not hurt you. Leave it alone; if it attacks you, the bot defends itself.`,
     // Soak 20 (j:2110-2112), #702 round 2 (the lead's decision: no bow hint, the bot has no bow command).
     explodes: (type) => `Not attacking ${type}: it explodes when close (soak 20: hurt 9 at 1.2 m). Keep away from it; the bot backs off by itself.`,
-    // Soak 20 (S20c-1, plan 5a; j:2628-2634): a hen killed with a full inventory, its meat thrown on the ground.
-    inventoryFull: (type) => `Not hunting ${type}: your inventory is full (no free slot), so its meat would drop on the ground. !discard something you do not need first, then hunt.`,
-    meatWillDrop: (type) => `Warning: your inventory is full (no free slot): the ${type}'s meat will drop on the ground unless you free a slot first.`,
+    // Soak 20 (S20c-1, plan 5a; j:2628-2634): a hen killed with a full inventory, its meat thrown on the ground. #710 review 7:
+    // "its drops" (a wolf, a horse or a parrot drops no meat).
+    inventoryFull: (type) => `Not hunting ${type}: your inventory is full (no free slot), so its drops would fall on the ground. !discard something you do not need first, then hunt.`,
+    dropsWillFall: (type) => `Warning: your inventory is full (no free slot): the ${type}'s drops will fall on the ground unless you free a slot first.`,
 };
 /**
  * Soak 20 (S20c-1, plan 5a, the lead's answer): food low (at or below EAT_NOW_AT) or none held: the hunt runs even with a
- * full inventory (meatWillDrop is said); above it the model's hunt is refused (inventoryFull). rotn-data has no mob
+ * full inventory (dropsWillFall is said); above it the model's hunt is refused (inventoryFull). rotn-data has no mob
  * drops, so a stack with room for the meat is not credited: a free slot is what counts.
  */
 export const foodLowForHunt = (bot) => (Number.isFinite(bot?.food) && bot.food <= EAT_NOW_AT) || heldFoodPoints(bot) <= 0;
@@ -181,9 +182,11 @@ export function attackCanRun(agent, type, context = null) {
     if (t?.explodes && !giver) return { code: 'explodes', why: attackTexts.explodes(type) };
     if (isHuntableAnimal(mob) && tooWeakToHunt(bot) && !hurtBy(bot, mob)) return { code: 'too-weak', why: attackTexts.tooWeak(type, bot.food) };
     if (isHuntableAnimal(mob) && !hasWeapon(bot) && !giver) return { code: 'no-weapon', why: attackTexts.noWeapon(type) };
-    // isAnimal, not isHuntableAnimal: the hen at j:2628 (hens are no hunting-reflex target, #422, but !attack kills them).
-    if (isAnimal(mob) && !giver && inventoryFull(bot) && !foodLowForHunt(bot)) return { code: 'inventory-full', why: attackTexts.inventoryFull(type) };
     if (t?.reaction === 'ignore-unless-provoked' && !hurtBy(bot, mob) && !(giver && never?.fightBack === false)) return { code: 'provoked-only', why: attackTexts.provokedOnly(type) };
+    // isAnimal, not isHuntableAnimal: the hen at j:2628 (hens are no hunting-reflex target, #422, but !attack kills them).
+    // #710 review 1: never for one that hurt the bot (a pecking hen, a biting wolf: fought back, as too-weak and
+    // provoked-only allow); review 6: after provoked-only (that refusal first, not a !discard for nothing).
+    if (isAnimal(mob) && !giver && !hurtBy(bot, mob) && inventoryFull(bot) && !foodLowForHunt(bot)) return { code: 'inventory-full', why: attackTexts.inventoryFull(type) };
     let known = null;
     try { known = threatOf(mob.name); } catch { known = null; }
     if (near.length) {

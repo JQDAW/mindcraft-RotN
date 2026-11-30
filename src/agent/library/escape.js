@@ -600,7 +600,9 @@ export async function placeHere(bot, type, { pillar = pillarUp, place = placeBlo
     if (s) {
         let after = null;
         try { after = s.count(); } catch { after = null; }
-        console.log(`[place] the jump-and-place of ${type} at ${at(p)} did not take: held ${s.held} in slot ${s.slot ?? '?'} (hotbar ${s.quickBar ?? '?'}): ${s.before} before, ${after ?? '?'} after;`
+        // #710 review 4: pillarUp's "placed, but the feet did not land on it" branch: the block is there.
+        const what = solid(bot.blockAt(p)) ? 'placed the block, but the feet did not land on it' : 'did not take';
+        console.log(`[place] the jump-and-place of ${type} at ${at(p)} ${what}: held ${s.held} in slot ${s.slot ?? '?'} (hotbar ${s.quickBar ?? '?'}): ${s.before} before, ${after ?? '?'} after;`
             + ` against ${s.floor} at ${at(s.floorAt)} (face up); the place sent at y ${s.y.toFixed(2)} (${s.onGround ? 'on the ground' : 'in the air'})`
             + `${info.placeError ? `; the place said: ${info.placeError}` : ''}; now ${bot.blockAt(p)?.name ?? 'unloaded'} at ${at(p)}, the feet at ${at(feetOf(bot))}`);
     }

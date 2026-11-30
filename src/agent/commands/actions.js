@@ -728,12 +728,13 @@ export const actionsList = [
                 }
                 skills.log(agent.bot, `Warning: ${giver} asked for it, so hunting ${type} with no weapon.`);
             }
-            // Soak 20 (S20c-1, plan 5a): a hunt that runs with a full inventory (food low, or a giver's) says the meat drops.
-            if (mob && isAnimal(mob) && inventoryFull(agent.bot)) skills.log(agent.bot, attackTexts.meatWillDrop(type));
             if (mob && threatFor(mob)?.reaction === 'ignore-unless-provoked' && !hurtBy(agent.bot, mob) && !(giver && never?.fightBack === false)) {
                 skills.log(agent.bot, attackTexts.provokedOnly(type));
                 return;
             }
+            // Soak 20 (S20c-1, plan 5a): a hunt that runs with a full inventory (food low, a giver's, or one that hurt the bot)
+            // says the drops fall; #710 review 5: after the provoked-only return (no warning before "Not attacking").
+            if (mob && isAnimal(mob) && inventoryFull(agent.bot)) skills.log(agent.bot, attackTexts.dropsWillFall(type));
             // G4 #5 (the lead's hard rule for the live server): never an animal that may belong to a
             // player (unknown metadata, a name tag, tamed, leashed, ridden, saddled or dyed, near
             // player-built blocks or a known base). #422 review 2: every target that is not a hostile

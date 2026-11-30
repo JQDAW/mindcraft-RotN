@@ -57,14 +57,14 @@ export function commandExists(commandName) {
     return commandMap[commandName] !== undefined;
 }
 
+/** Soak 20 (S20c-1): a name the registry knows, as an item or a block. */
+const knownName = (n) => getItemId(n) != null || getBlockId(n) != null;
+
 /**
  * Converts a string into a boolean.
  * @param {string} input
  * @returns {boolean | null} the boolean or `null` if it could not be parsed.
  * */
-/** Soak 20 (S20c-1): a name the registry knows, as an item or a block. */
-const knownName = (n) => getItemId(n) != null || getBlockId(n) != null;
-
 function parseBoolean(input) {
     switch(input.toLowerCase()) {
         case 'false': //These are interpreted as flase;
