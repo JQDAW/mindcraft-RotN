@@ -10,7 +10,10 @@
 //   openrouter.js prints as `unknown` is null: it adds nothing to a sum and is counted (`unknownUsd`).
 // - A memory summary (soak 14): the call whose reply goes to history.js. openrouter.js ends a reply after
 //   its usage and reasoning lines with `Received.`, or with `Empty content returned` or `No completion or
-//   choices returned` when it hands on a stand-in (#607 review 1: all three are reply ends); the next line
+//   choices returned` when it hands on a stand-in (#607 review 1: all three are reply ends), or with
+//   `Error while awaiting response` right after the call's own usage or reasoning line (#613 review b: a
+//   `finish_reason length` reply prints its usage, then throws `Context length exceeded` into that catch);
+//   the next line
 //   from the caller is `Memory updated to:` (or
 //   `[memory] summary returned|failed`) for a summary and `Generated response:` for a command. That pairs
 //   each summary with its own usage line even when a summary and a command call overlap, which they do:
@@ -22,7 +25,10 @@
 //   another reply end or usage line comes before its caller's line (so far only replies with no usable
 //   content, before the empty-content ends counted as reply ends; #607 review 3), or the log has no reply
 //   ends at all. A summary end line with no reply waiting (`orphanEnds`) is a summary whose request threw
-//   (`[memory] summary failed` after `Error while awaiting response`, no usage line): normal, not an error.
+//   before any usage line (`Error while awaiting response`, then history.js's `[memory] summary returned
+//   failure reply "My brain disconnected, try again."`): normal, not an error. An `Error while awaiting
+//   response` line anywhere else (another line between it and the last call's usage or reasoning) is no
+//   reply end: with two requests in flight it could be the other one's.
 //   Latent (#607 review 4): a `Received.` from promptShouldRespondToBot or promptGoalSetting could sit
 //   between a summary's reply and its end line only with `log_all_prompts` true; the CX23 runs with it off.
 // - `[openrouter] reasoning effort=none for this call` lines (#600) and `the reasoning setting may have
@@ -56,6 +62,8 @@ export const REASONING_LINE = /^\[openrouter\] reasoning_tokens (\S+)$/;
 export const PROVIDER_LINE = /^\[openrouter\] provider ([\w .?-]{0,40}), finish_reason /;
 /** openrouter.js's reply ends after a call's provider, usage and reasoning lines: `Received.`, or a stand-in's error line. */
 export const RECEIVED = /^(Received\.$|Empty content returned\b|No completion or choices returned\b)/;
+/** openrouter.js's catch: a reply end only right after a call's usage or reasoning line (finish_reason length). */
+export const AWAIT_ERROR = /^Error while awaiting response\b/;
 /** The caller's first line after a memory summary's reply (history.js). */
 export const SUMMARY_END = /^(Memory updated to:|\[memory\] summary (returned|failed)\b)/;
 /** The caller's first line after a command call's reply (agent.js; or a null reply). */
@@ -95,15 +103,16 @@ export function calls(lines) {
     const list = [];
     let provider = null;
     let last = null; // the call whose reasoning line may still come
-    let unreceived = null; // the last call whose reply end (`Received.` or a stand-in's line) has not come
+    let unreceived = null; // the last call whose reply end (`Received.`, a stand-in's line, or the await error) has not come
     let awaiting = null; // the call whose reply end came, waiting for its caller's first line
     let orphanEnds = 0; // summary end lines with no reply waiting (a summary whose request threw)
     let looping = false; // inside a self-prompt loop run, by line order (a stop and a call can share a second)
+    let tail = -1; // the line index of `unreceived`'s usage or reasoning line, its last own line
     const unclear = () => { if (awaiting) { awaiting.kind = 'unclear'; awaiting = null; } };
     lines.forEach(({ t, msg }, i) => {
         if (LOOP_START.test(msg)) { looping = true; return; }
         if (LOOP_STOP.test(msg)) { looping = false; return; }
-        if (RECEIVED.test(msg)) { unclear(); awaiting = unreceived; unreceived = null; return; }
+        if (RECEIVED.test(msg) || (AWAIT_ERROR.test(msg) && unreceived && tail === i - 1)) { unclear(); awaiting = unreceived; unreceived = null; return; }
         if (SUMMARY_END.test(msg)) { if (awaiting) { awaiting.kind = 'summary'; awaiting = null; } else orphanEnds++; return; }
         if (COMMAND_END.test(msg)) { if (awaiting) { awaiting.kind = 'command'; awaiting = null; } return; }
         let m = PROVIDER_LINE.exec(msg);
@@ -114,12 +123,13 @@ export function calls(lines) {
             if (unreceived) unreceived.kind = 'unclear';
             last = { i, t, prompt: num(m[1]), completion: num(m[2]), usd: num(m[3]), reasoning: null, kind: null, provider, selfPrompting: looping };
             unreceived = last;
+            tail = i;
             provider = null;
             list.push(last);
             return;
         }
         m = REASONING_LINE.exec(msg);
-        if (m && last && last.reasoning === null) last.reasoning = num(m[1]);
+        if (m && last && last.reasoning === null) { last.reasoning = num(m[1]); if (last === unreceived) tail = i; }
     });
     unclear();
     for (const c of list) {
