@@ -242,3 +242,16 @@ test('G4 #5 forage: !collectBlocks never breaks a berry bush or an unripe herb, 
     assert.equal(await skills.collectBlock(herbs, 'rustic:ginseng', 1), true);
     assert.deepEqual(herbs.calls.dig, ['5,64,0'], 'the ripe one only (the nearer one is unripe)');
 });
+
+// Soak 21 S21a (1): food found here: no empty spot whose radius covers here is kept (the newest was cleared before); one
+// farther off stays.
+test('S21a (1): a forage that got food drops the kept empty spots that cover here; a far one stays', async () => {
+    const bot = world({ blocks: { '6,64,0': [BUSH, 1] } });
+    const near = { pos: { x: 5, y: 64, z: 0 }, at: Date.now() - 60_000, radius: 24 };
+    const far = { pos: { x: 100, y: 64, z: 0 }, at: Date.now() - 30_000, radius: 24 };
+    bot.rotnForageMisses = [near, far];
+    bot.rotnForageMiss = far;
+    assert.equal(await skills.forageNearby(bot), true);
+    assert.equal(bot.rotnForageMiss, null);
+    assert.deepEqual(bot.rotnForageMisses, [far]);
+});

@@ -117,6 +117,10 @@ export async function withOffHandPickaxe(bot, fn) {
     const off = inv.offHand(bot);
     const name = off && isPickaxeItem(off) ? off.name : null;
     const mainBefore = bot.heldItem ?? null;
+    // S21a (#713 round 3 nit 2): broken is judged by the count of pickaxes of that name, before and after (the held-slot
+    // test said "broke" for one stowed to a free inventory slot, not held).
+    const picks = () => { const v = inv.view(bot); return [...v.usable, v.offHand].filter(i => i?.name === name).length; };
+    const before = name ? picks() : 0;
     try {
         return await fn();
     } finally {
@@ -126,14 +130,16 @@ export async function withOffHandPickaxe(bot, fn) {
         if (name && now?.name !== name && (!now || inv.sameStack(now, mainBefore))) {
             // #708 nit 5: through the inventory view (slots 9-44, the main hand's hotbar slot among them).
             const it = inv.view(bot).usable.find(i => i.name === name);
-            // #713 round 2 review 1: broken = no pickaxe of that name left, or the one found is a spare (not in the held slot,
-            // where the dig had it). The free-slot path (offHandToolBack stowed it, equip moved the held slot to it) has it
-            // in the held slot: not broken, and its put-back empties the held slot.
-            const broke = !it || !Number.isInteger(bot.quickBarSlot) || it.slot !== 36 + bot.quickBarSlot;
+            // #713 round 2 review 1, S21a: broken = fewer pickaxes of that name than before fn (the one found, if any, is a
+            // spare). The free-slot path (offHandToolBack stowed it, equip moved the held slot to it): not broken, and its
+            // put-back empties the held slot.
+            const broke = picks() < before;
             if (it) {
                 try {
                     await bot.equip(it, 'off-hand');
-                    console.log(`[hands] the ${name} back in the off hand after the dig (a death keeps the off hand)`);
+                    // #713 round 3 nit 1: a spare (the one the dig held broke) is no "back".
+                    console.log(broke ? `[hands] a spare ${name} into the off hand after the dig (a death keeps the off hand)`
+                        : `[hands] the ${name} back in the off hand after the dig (a death keeps the off hand)`);
                 } catch (err) { console.warn(`[hands] the ${name} could not go back into the off hand (${err?.message ?? err})`); }
             }
             // #711 round 3 nit 1 (S21-pre): the pickaxe broke in the dig (it was swapped into the held slot), so the main hand
@@ -5161,6 +5167,8 @@ function forageBases(bot) {
 
 /** Bounds of one forage run (G4 #5): at most `max` blocks, `totalMs` in all, `walkMs` per walk. */
 export const FORAGE_RUN = { max: 6, totalMs: 90_000, walkMs: 20_000, settleMs: 1500, checkMs: 250 };
+/** Soak 21 S21a (1): the empty forage spots kept (bot.rotnForageMisses): those of the last keepMs (FORAGE_AGAIN), at most max. */
+export const FORAGE_MISSES = { keepMs: 10 * 60_000, max: 16 };
 
 const isBoneMeal = (item) => item?.name === 'dye' && item.metadata === 15;
 const BREAK_HAND_OFF = /shears|_axe$|_hoe$/; // a held tool that could take a plant whole
@@ -5265,12 +5273,24 @@ export async function forageNearby(bot, { max = FORAGE_RUN.max, keepGoing = () =
     } else if (done === 0 && failed === 0) {
         const p = bot.entity?.position;
         bot.rotnForageMiss = p ? { pos: { x: p.x, y: p.y, z: p.z }, at: Date.now(), radius } : null;
+        // Soak 21 S21a (1): every empty spot of the last FORAGE_MISSES.keepMs, not only the newest (00:01:40 foraged ~10
+        // blocks from the 23:59:20 miss: the 00:00:13 miss 45 blocks off had overwritten it). The newest stays as
+        // bot.rotnForageMiss (the same object).
+        if (bot.rotnForageMiss) {
+            const miss = bot.rotnForageMiss;
+            bot.rotnForageMisses = [...(bot.rotnForageMisses ?? []).filter(m => Number.isFinite(m?.at) && miss.at - m.at < FORAGE_MISSES.keepMs), miss].slice(-FORAGE_MISSES.max);
+        }
         let seen = '';
         try { seen = forageSeenText(bot, { radius }); } catch { seen = ''; }
         fail(bot, 'nothing-ripe', `No ripe wild food within ${radius} blocks (wildberry bushes with berries, ripe herbs, HarvestCraft gardens).${seen}`, null, 'forage');
     }
     else {
-        if (got.length) bot.rotnForageMiss = null; // food here after all: no refusal of the spot
+        if (got.length) {
+            // Food here after all: no refusal of this spot (S21a: nor of an older empty spot whose radius covers here).
+            bot.rotnForageMiss = null;
+            const p = bot.entity?.position;
+            if (p) bot.rotnForageMisses = (bot.rotnForageMisses ?? []).filter(m => m?.pos && Math.hypot(p.x - m.pos.x, p.y - m.pos.y, p.z - m.pos.z) >= (m.radius ?? 24));
+        }
         log(bot, `Foraged ${done} block${done === 1 ? '' : 's'}${got.length ? `: got ${got.map(([k, n]) => `${n} ${k}`).join(', ')}` : ', got nothing'}${timedOut ? ` (time limit of ${secsText(L.totalMs)} reached)` : ''}.`);
     }
     return got.length > 0;
