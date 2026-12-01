@@ -770,3 +770,67 @@ test('#705 review 2 (soak 20 2236-2249): an ok=false command whose output shows 
         L20('01:13:20', 'Agent executed: !craftRecipe and got: Action output:'), L20('01:13:20', 'Successfully crafted 1 cobble.')];
     assert.deepEqual(executedCommands(J(otherArgs)).map(c => c.failed), [false]);
 });
+
+const D21 = '2026-11-30';
+const L21 = (time, msg) => L(time, msg, time < '12:00' ? '2026-12-01' : D21); // the soak ran past midnight
+const F21 = (time, ...parts) => L21(time, `[memory] facts 999 chars: Facts from the game (computed now, not remembered): / ${parts.join(' / ')}`);
+const REL21 = L21('23:15:40', '[release] rotn-v0.1.27-d712ea503270');
+// One command run: its parsed line, its `[result]` line when `code` is given (results.js resultLine), its output.
+const run21 = (time, cmd, args, code, out) => [
+    L21(time, `parsed command: { commandName: '${cmd}', args: [ ${args} ] }`),
+    ...(code ? [L21(time, `[result] cmd=${cmd} args=${JSON.stringify(args ? JSON.parse(`[${args.replace(/'/g, '"')}]`) : [])} ok=false code=${code} where=- why=${JSON.stringify(out)}`)] : []),
+    L21(time, `Agent executed: ${cmd} and got: Action output:`), L21(time, out),
+    L21(time, 'Saved memory to: ./bots/x/memory.json'),
+];
+
+test('soak 21 (#712 note 1): the xN chain keys on the command and its [result] code, as recordFailure does', () => {
+    const ripe = 'No ripe wild food within 24 blocks (wildberry bushes with berries, ripe herbs, HarvestCraft gardens).';
+    const here = (s) => `Not foraging: you foraged within 24 blocks of here ${s} s ago and found nothing ripe; it does not grow back that fast. Go 24 or more blocks away first, or hunt (!searchForEntity).`;
+    const lines = [
+        REL21,
+        ...run21('23:59:20', '!forage', '', 'nothing-ripe', ripe), // soak 21 2051
+        ...run21('23:59:28', '!forage', '', 'foraged-here', here(9)), // 2084
+        ...run21('23:59:37', '!forage', '', 'foraged-here', here(18)), // 2118
+    ];
+    // executedCommands keeps the code and the memory's why
+    assert.deepEqual(executedCommands(J(lines)).map(c => [c.code, c.why.slice(0, 12)]), [['nothing-ripe', 'No ripe wild'], ['foraged-here', 'Not foraging'], ['foraged-here', 'Not foraging']]);
+    // soak 21 2127 (23:59:40): `x2` is the two foraged-here refusals, the plain entry the nothing-ripe one: both match
+    // (the checker counted 3 failed !forage runs before, and marked `x2` a miss)
+    const facts = (time, ...entries) => F21(time, 'Recent failures (newest first):', ...entries);
+    const x2 = facts('23:59:40', '!forage x2: Not foraging: you foraged within 24 blocks of here 18 s ago and found no... (just now at -84, 68, -13, here)',
+        '!forage: No ripe wild food within 24 blocks (wildberry bushes with berries, ripe her... (just now at -83, 69, -13, here)');
+    assert.deepEqual(memoryFactsCheck(J([...lines, x2]), []).byField.failure, { match: 2, miss: 0, unverifiable: 0, trivial: 0 });
+    // controls: `x3` of the foraged-here refusals, and `x2` of the single nothing-ripe one, are misses
+    const x3 = facts('23:59:40', '!forage x3: Not foraging: you foraged within 24 blocks of here 18 s ago and found no... (just now at -84, 68, -13, here)');
+    assert.deepEqual(memoryFactsCheck(J([...lines, x3]), []).byField.failure, { match: 0, miss: 1, unverifiable: 0, trivial: 0 });
+    const ripe2 = facts('23:59:40', '!forage x2: No ripe wild food within 24 blocks (wildberry bushes with berries, ripe her... (just now at -83, 69, -13, here)');
+    assert.deepEqual(memoryFactsCheck(J([...lines, ripe2]), []).byField.failure, { match: 0, miss: 1, unverifiable: 0, trivial: 0 });
+    // a later nothing-ripe within 5 min of the first chains with it across the foraged-here ones (soak 21 00:00:13: x2)
+    const later = [...lines, ...run21('00:00:13', '!forage', '', 'nothing-ripe', ripe),
+        facts('00:00:14', '!forage x2: No ripe wild food within 24 blocks (wildberry bushes with berries, ripe her... (just now at -83, 69, -13, here)')];
+    assert.deepEqual(memoryFactsCheck(J(later), []).byField.failure, { match: 1, miss: 0, unverifiable: 0, trivial: 0 });
+});
+
+test('soak 21 (#712 note 1): with no [result] line the xN chain keys on the why (the output\'s last line)', () => {
+    const lines = [
+        REL21,
+        ...run21('00:00:15', '!searchForEntity', "'pig', 64", null, 'Could not find any pig in 64 blocks.'),
+        ...run21('00:00:30', '!searchForEntity', "'pig', 64", null, 'Could not find any pig in 64 blocks. Animals in sight: animania:toad.'),
+        ...run21('00:00:45', '!searchForEntity', "'pig', 64", null, 'Could not find any pig in 64 blocks.'),
+    ];
+    assert.deepEqual(executedCommands(J(lines)).map(c => [c.code, c.failed]), [[null, true], [null, true], [null, true]]);
+    const facts = (...entries) => F21('00:00:46', 'Recent failures (newest first):', ...entries);
+    // the two runs with the same why are x2, the other one its own entry: both match (all three chained before: a miss)
+    const ok = facts('!searchForEntity("pig", 64) x2: Could not find any pig in 64 blocks. (just now at 1, 64, 1, here)',
+        '!searchForEntity("pig", 64): Could not find any pig in 64 blocks. Animals in sight: animania:toad. (just now at 1, 64, 1, here)');
+    assert.deepEqual(memoryFactsCheck(J([...lines, ok]), []).byField.failure, { match: 2, miss: 0, unverifiable: 0, trivial: 0 });
+    const x3 = facts('!searchForEntity("pig", 64) x3: Could not find any pig in 64 blocks. (just now at 1, 64, 1, here)');
+    assert.deepEqual(memoryFactsCheck(J([...lines, x3]), []).byField.failure, { match: 0, miss: 1, unverifiable: 0, trivial: 0 });
+});
+
+test('soak 21 (the committed journal): I13 0 misses; the 45 !forage xN entries match', () => {
+    const E21 = path.join(ROOT, 'test/evidence/g4/g4soak-21-20261130');
+    const r = soakInvariants(fs.readFileSync(path.join(E21, 'driver.log'), 'utf8'), { serverText: fs.readFileSync(path.join(E21, 'server.log'), 'utf8') });
+    assert.equal(r.I13.misses, 0);
+    assert.deepEqual(r.I13.byField.failure, { match: 302, miss: 0, unverifiable: 0, trivial: 0 });
+});
