@@ -278,7 +278,8 @@ function stateOf(lines, chat) {
  * Executed commands: [{t, n, cmd: '!name', args: 'normalized', key, output, failed, code, why}]. `failed` follows the command's
  * `[result]` line when it has one (soak 20, #701: `Cobblestone takes 4 rocks of one kind, …` has no failure word, but its
  * result is ok=false), else `looksFailed(output)` (releases before round 17 K, and commands with no structured result).
- * `code` is that `[result]` line's code (null with none); `why` is the output's reason as the memory records it with no
+ * `code` is that `[result]` line's code (null with none, and null for `code=failed`: results.js resultLine writes that for
+ * an ok=false result with no code, which recordFailure keys on its why; #715 review 1); `why` is the output's reason as the memory records it with no
  * code (memory_facts.js failureWhy, clipped to failureWhyMax). Soak 21: the memory merges a repeat into `xN` by the
  * command and its code (or its why), so the checker's xN chain does too.
  */
@@ -317,7 +318,7 @@ export function executedCommands(lines) {
         // #705 review 2: a failed command can still have changed the inventory (soak 20 2236-2249: 2 cobble crafted, then
         // ok=false code=missing); I14's "no change between" reads this, not `failed`.
         out.push({ t: l.t, n: l.n, cmd: m[1], args, key: `${m[1]}(${args})`, output, failed, changed: CHANGED_OUTPUT.test(output),
-            code: own ? result.code : null, why: clipWhy((own && result.why) || failureWhy(output)) });
+            code: own && result.code !== 'failed' ? result.code : null, why: clipWhy((own && result.why) || failureWhy(output)) });
         pending = null; result = null;
     }
     return out;
@@ -551,7 +552,8 @@ export function memoryFactsCheck(lines, chat = []) {
                 const anchor = inWindow.findLast(c => said && norm2(c.why).startsWith(said)) ?? inWindow.at(-1);
                 const runs = anchor ? cmds.filter(c => c.cmd === fm[1] && c.t <= anchor.t && full(c) && memKey(c) === memKey(anchor)) : [];
                 let k = runs.length ? 1 : 0;
-                while (runs.length - 1 - k >= 0 && runs[runs.length - k].t - runs[runs.length - 1 - k].t <= MEMORY_CHECKS.failureHoldMin * 60_000) k++;
+                // #715 review 2: strictly less than the hold, as the memory's `when - e.at < failureHoldMs`.
+                while (runs.length - 1 - k >= 0 && runs[runs.length - k].t - runs[runs.length - 1 - k].t < MEMORY_CHECKS.failureHoldMin * 60_000) k++;
                 hit = k === times;
             }
             judge('failure', ran.length ? hit : null, l, { said: `${fm[1]}(${fm[2] ?? ''})${times > 1 ? ` x${times}` : ''}`, ago });

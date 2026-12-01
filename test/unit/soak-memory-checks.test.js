@@ -792,8 +792,6 @@ test('soak 21 (#712 note 1): the xN chain keys on the command and its [result] c
         ...run21('23:59:28', '!forage', '', 'foraged-here', here(9)), // 2084
         ...run21('23:59:37', '!forage', '', 'foraged-here', here(18)), // 2118
     ];
-    // executedCommands keeps the code and the memory's why
-    assert.deepEqual(executedCommands(J(lines)).map(c => [c.code, c.why.slice(0, 12)]), [['nothing-ripe', 'No ripe wild'], ['foraged-here', 'Not foraging'], ['foraged-here', 'Not foraging']]);
     // soak 21 2127 (23:59:40): `x2` is the two foraged-here refusals, the plain entry the nothing-ripe one: both match
     // (the checker counted 3 failed !forage runs before, and marked `x2` a miss)
     const facts = (time, ...entries) => F21(time, 'Recent failures (newest first):', ...entries);
@@ -818,7 +816,6 @@ test('soak 21 (#712 note 1): with no [result] line the xN chain keys on the why 
         ...run21('00:00:30', '!searchForEntity', "'pig', 64", null, 'Could not find any pig in 64 blocks. Animals in sight: animania:toad.'),
         ...run21('00:00:45', '!searchForEntity', "'pig', 64", null, 'Could not find any pig in 64 blocks.'),
     ];
-    assert.deepEqual(executedCommands(J(lines)).map(c => [c.code, c.failed]), [[null, true], [null, true], [null, true]]);
     const facts = (...entries) => F21('00:00:46', 'Recent failures (newest first):', ...entries);
     // the two runs with the same why are x2, the other one its own entry: both match (all three chained before: a miss)
     const ok = facts('!searchForEntity("pig", 64) x2: Could not find any pig in 64 blocks. (just now at 1, 64, 1, here)',
@@ -826,6 +823,48 @@ test('soak 21 (#712 note 1): with no [result] line the xN chain keys on the why 
     assert.deepEqual(memoryFactsCheck(J([...lines, ok]), []).byField.failure, { match: 2, miss: 0, unverifiable: 0, trivial: 0 });
     const x3 = facts('!searchForEntity("pig", 64) x3: Could not find any pig in 64 blocks. (just now at 1, 64, 1, here)');
     assert.deepEqual(memoryFactsCheck(J([...lines, x3]), []).byField.failure, { match: 0, miss: 1, unverifiable: 0, trivial: 0 });
+});
+
+test('soak 21 (#712 note 1, #715 review 3): executedCommands gives each run its code and the memory\'s why', () => {
+    const lines = [
+        REL21,
+        ...run21('23:59:20', '!forage', '', 'nothing-ripe', 'No ripe wild food within 24 blocks.'),
+        ...run21('23:59:28', '!forage', '', 'foraged-here', 'Not foraging: you foraged within 24 blocks of here 9 s ago.'),
+        ...run21('00:00:15', '!searchForEntity', "'pig', 64", null, 'Could not find any pig in 64 blocks.'),
+        ...run21('00:00:20', '!craftRecipe', "'stick', 1", 'failed', 'Could not craft stick.'), // results.js: ok=false with no code
+    ];
+    assert.deepEqual(executedCommands(J(lines)).map(c => [c.code, c.failed, c.why]), [
+        ['nothing-ripe', true, 'No ripe wild food within 24 blocks.'], ['foraged-here', true, 'Not foraging: you foraged within 24 blocks of here 9 s ago.'],
+        [null, true, 'Could not find any pig in 64 blocks.'], [null, true, 'Could not craft stick.']]);
+});
+
+test('#715 review 1: a logged code=failed is no code, so the xN chain keys on the why, as recordFailure does', () => {
+    const lines = [
+        REL21,
+        ...run21('00:10:00', '!craftRecipe', "'stick', 1", 'failed', 'Could not craft stick: no planks.'),
+        ...run21('00:10:20', '!craftRecipe', "'stick', 1", 'failed', 'Could not craft stick: the table is gone.'),
+        ...run21('00:10:40', '!craftRecipe', "'stick', 1", 'failed', 'Could not craft stick: no planks.'),
+    ];
+    const facts = (...entries) => F21('00:10:41', 'Recent failures (newest first):', ...entries);
+    // two entries by why (keyed on code:failed, all three chained before: x2 a miss)
+    const ok = facts('!craftRecipe("stick", 1) x2: Could not craft stick: no planks. (just now at 1, 64, 1, here)',
+        '!craftRecipe("stick", 1): Could not craft stick: the table is gone. (just now at 1, 64, 1, here)');
+    assert.deepEqual(memoryFactsCheck(J([...lines, ok]), []).byField.failure, { match: 2, miss: 0, unverifiable: 0, trivial: 0 });
+    const x3 = facts('!craftRecipe("stick", 1) x3: Could not craft stick: no planks. (just now at 1, 64, 1, here)');
+    assert.deepEqual(memoryFactsCheck(J([...lines, x3]), []).byField.failure, { match: 0, miss: 1, unverifiable: 0, trivial: 0 });
+});
+
+test('#715 review 2: the hold is strictly under 5 min (the memory\'s `when - e.at < failureHoldMs`): runs 5:00 apart are two entries', () => {
+    const ripe = 'No ripe wild food within 24 blocks.';
+    const pair = (second) => [REL21, ...run21('00:20:00', '!forage', '', 'nothing-ripe', ripe), ...run21(second, '!forage', '', 'nothing-ripe', ripe)];
+    const facts = (time, entry) => F21(time, 'Recent failures (newest first):', entry);
+    const x2 = (time) => facts(time, `!forage x2: ${ripe} (just now at 1, 64, 1, here)`);
+    const one = (time) => facts(time, `!forage: ${ripe} (just now at 1, 64, 1, here)`);
+    // exactly 5:00 apart: a new entry, so `x2` is a miss and the plain entry a match
+    assert.deepEqual(memoryFactsCheck(J([...pair('00:25:00'), x2('00:25:01')]), []).byField.failure, { match: 0, miss: 1, unverifiable: 0, trivial: 0 });
+    assert.deepEqual(memoryFactsCheck(J([...pair('00:25:00'), one('00:25:01')]), []).byField.failure, { match: 1, miss: 0, unverifiable: 0, trivial: 0 });
+    // 4:59 apart: one entry, `x2`
+    assert.deepEqual(memoryFactsCheck(J([...pair('00:24:59'), x2('00:25:00')]), []).byField.failure, { match: 1, miss: 0, unverifiable: 0, trivial: 0 });
 });
 
 test('soak 21 (the committed journal): I13 0 misses; the 45 !forage xN entries match', () => {
