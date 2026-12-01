@@ -26,6 +26,7 @@ import { resultCapacity, stackSizeOf } from './craft_room.js';
 import { shelterEnemy, shelterTarget, threatFor, attackCooldownMs, attackSent, attackWatched, BLOCKED_REASONS } from './threats.js';
 import { isTreePart } from './fall_safety.js';
 import { freeUsableSlot } from './inventory_view.js';
+import { keepsOffHand } from './hands.js';
 
 const HORIZONTAL = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
 const SIX = [new Vec3(0, -1, 0), ...HORIZONTAL, new Vec3(0, 1, 0)];
@@ -793,7 +794,7 @@ async function pickaxeFor(bot, level) {
  * @returns {Promise<{closed: boolean, feet: Vec3|null, placed: number, missing: Vec3[], soft: number, line: string}>}
  *   line: what it logged; soft: the dirt blocks in its walls and roof.
  */
-export async function buildShelter(bot, { site = null, radius = 4, keepSoft = false, tolerateBody = false, craft = craftRecipe, skip = [], avoid = null, abort = null, floodCheck = false, roofRetry = false } = {}) {
+export async function buildShelter(bot, { site = null, radius = 4, keepSoft = false, tolerateBody = false, craft = craftRecipe, skip = [], avoid = null, abort = null, floodCheck = false, roofRetry = false, stay = false } = {}) {
     // #470 review 2: skip: cells a mob holds, left out of a repair (the bot has no weapon to hit it out).
     const skipKeys = new Set(skip.map(key));
     // #696 review 2: the pile kinds refused for want of room in this build (craftMore says it once, not per cell).
@@ -817,6 +818,18 @@ export async function buildShelter(bot, { site = null, radius = 4, keepSoft = fa
     // 1. A sturdy shelter (rock walls); a repair keeps the dirt walls it has.
     // A repair is of the shelter the bot is in: only fire, lava or a solid block there stops it (G3 round 7 B).
     let plan = site ? siteNeeds(bot, site, { accept: keepSoft ? isWall : isSturdy, occupied: true, tolerateBody }) : chooseSite(bot, radius, { tally: sturdyTally, avoid });
+    // #711 round 1 finding 3 (S21-pre): a repair (stay) never walks back to its cell: the night's repairs keep the pickaxe
+    // in the off hand (hands.KEEP_OFF_HAND), where the pathfinder's dig plan cannot see it. A bot pushed out of the cell
+    // gets {outOfCell}, and the night routine re-plans from where it is (a new shelter). #713 review 3: right after the
+    // plan, before any pickaxe check or craft (no craft first, and no shortage refusal read as a stall); review 4: also
+    // whenever the running action keeps the pickaxe in the off hand, whoever called.
+    if (site && (stay || keepsOffHand(bot))) {
+        const f = new Vec3(Math.floor(site.x), Math.floor(site.y), Math.floor(site.z));
+        if (!bot.entity.position.floored().equals(f)) {
+            const r = refuse(f, plan?.todo ?? [], `Not repairing the shelter at ${at(f)}: you are at ${at(bot.entity.position.floored())}, not in its cell (no walk back during a repair).`);
+            return { ...r, outOfCell: true };
+        }
+    }
     const problem = planProblem(plan, site, radius, false, bot, sturdyTally);
     if (!site && !plan) Object.assign(searched, { noPlace: true, refused: `${tallyText(sturdyTally)}; ${standsIn(bot)}` });
     const level = problem ? 0 : exitLevel(bot, plan.feet);

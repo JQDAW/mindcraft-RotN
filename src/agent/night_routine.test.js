@@ -5043,3 +5043,31 @@ test('#708 round 4 review 1: soak 11 (A1) with a real damage record: the repair 
     assert.ok(Number.isFinite(s.agent.bot.lastDamageTime) && s.agent.bot.lastDamageTime > 0, 'a real lastDamageTime');
     assert.ok(s.agent.chat.includes('[night] the repair stopped: hit by a zombie; deciding again'), s.agent.chat.join('\n'));
 });
+
+// #711 round 1 finding 3 (S21-pre): a repair never walks back to its cell (the pickaxe is in the off hand there, and the
+// pathfinder's dig plan cannot see it): every night repair passes stay (#713 round 2 nit: redundant with buildShelter's own
+// label guard, hands.keepsOffHand under REPAIR_LABEL; kept explicit, and this test's fake buildShelter checks the option); a bot pushed out before the repair began gets
+// {outOfCell}, and the next tick checks at once and re-plans from where the bot is (a new shelter), with no CHECK_MS wait.
+test('#711 finding 3 (S21-pre): the night repairs pass stay; pushed out of the cell, the repair does not walk and the next tick re-plans at once', async (t) => {
+    const lines = [];
+    t.mock.method(console, 'log', (...a) => lines.push(a.join(' ')));
+    t.mock.method(console, 'warn', () => {});
+    const s = heldSetup({ plan: false, held: 'none' });
+    const opts = [];
+    s.o.buildShelter = (bot, o = {}) => {
+        s.o.builds.push(o.site ?? null);
+        if (!o.site) return Promise.resolve({ closed: true, feet: SITE, placed: 10, line: 'Shelter closed' });
+        opts.push(o);
+        bot.entity.position = SITE.offset(-2.5, 0, 0.5); // knocked out of the cell before the job began
+        return Promise.resolve({ closed: false, feet: o.site, placed: 0, line: 'Not repairing the shelter at 0, 64, 0: you are at -3, 64, 0, not in its cell (no walk back during a repair).', outOfCell: true });
+    };
+    await breachAt(s);
+    assert.equal(opts.length, 1, 'one repair');
+    assert.equal(opts[0].stay, true, 'stay passed');
+    assert.ok(lines.some(l => l.startsWith('[night] not repairing: Not repairing the shelter at 0, 64, 0: you are at -3, 64, 0')), lines.join('\n'));
+    const n = nightState(s.agent);
+    assert.equal(n.repairStall, null, 'no stall: no CHECK_MS wait');
+    nightTick(s.agent, { now: CHECK_MS + 2, ops: s.o });
+    await settle(s.agent);
+    assert.ok(s.agent.chat.includes('[night] no longer in the shelter at 0, 64, 0: building a new one'), s.agent.chat.join('\n'));
+});
