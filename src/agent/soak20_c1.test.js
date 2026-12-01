@@ -78,7 +78,7 @@ test('S20c-1 (j:2628): a full inventory and food not low: the model\'s hunt is r
     assert.equal(attackCanRun({ bot: one.bot }, HEN), null, 'one free slot');
 });
 
-test('S20c-1 (the lead\'s answer): food at EAT_NOW_AT or lower, or none held: the hunt runs and says the meat will drop unless a slot is freed', async (t) => {
+test('S20c-1 (the lead\'s answer): food at EAT_NOW_AT or lower, or none held: the hunt runs and says the drops will fall unless a slot is freed', async (t) => {
     quiet(t);
     const low = fullWorld({ food: 6 });
     useRegistry(t, low.bot);
