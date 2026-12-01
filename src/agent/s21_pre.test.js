@@ -137,3 +137,26 @@ test('#713 review 4: through ActionManager, a repair label makes buildShelter st
     assert.notEqual(other.r?.outOfCell, true);
     assert.ok(other.walks > 0, 'another label: the walk as before');
 });
+
+// #713 round 2 review 1 (blocking): the free-slot path (the burrow's and the bot.dig wrapper's: offHandToolBack stows the
+// pickaxe to a free slot, equip moves the held slot to it, the put-back empties that slot) with the pickaxe intact: the club
+// back in the main hand with a neutral line, never "broke".
+test('#713 round 2: the free-slot stow path, the pickaxe not broken: back in the off hand, the club held, no "broke" line', async (t) => {
+    const lines = [];
+    quiet(t, lines);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'cobblestone' }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['spartanweaponry:club_wood', 1] } });
+    useRegistry(t, w.bot);
+    await skills.withOffHandPickaxe(w.bot, async () => {
+        assert.equal(await skills.offHandToolBack(w.bot), true);
+        const pick = w.bot.inventory.items().find(i => i.name === 'stone_pickaxe');
+        assert.ok(pick && pick.slot !== SLOT.OFF_HAND, 'stowed to a free slot');
+        await w.bot.equip(pick, 'hand');
+        assert.equal(w.bot.heldItem?.name, 'stone_pickaxe');
+        assert.notEqual(w.bot.quickBarSlot, 0, 'the held slot moved to the pickaxe');
+        await w.bot.dig(w.bot.blockAt(new Vec3(0, 65, 0)), true);
+    });
+    assert.equal(w.bot.inventory.slots[SLOT.OFF_HAND]?.name, 'stone_pickaxe');
+    assert.equal(w.bot.heldItem?.name, 'spartanweaponry:club_wood', 'the club held again');
+    assert.ok(!lines.some(l => /broke in the dig/.test(l)), lines.join('\n'));
+    assert.ok(lines.includes('[hands] the spartanweaponry:club_wood back in the main hand after the dig'), lines.join('\n'));
+});

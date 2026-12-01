@@ -126,6 +126,10 @@ export async function withOffHandPickaxe(bot, fn) {
         if (name && now?.name !== name && (!now || inv.sameStack(now, mainBefore))) {
             // #708 nit 5: through the inventory view (slots 9-44, the main hand's hotbar slot among them).
             const it = inv.view(bot).usable.find(i => i.name === name);
+            // #713 round 2 review 1: broken = no pickaxe of that name left, or the one found is a spare (not in the held slot,
+            // where the dig had it). The free-slot path (offHandToolBack stowed it, equip moved the held slot to it) has it
+            // in the held slot: not broken, and its put-back empties the held slot.
+            const broke = !it || !Number.isInteger(bot.quickBarSlot) || it.slot !== 36 + bot.quickBarSlot;
             if (it) {
                 try {
                     await bot.equip(it, 'off-hand');
@@ -136,12 +140,15 @@ export async function withOffHandPickaxe(bot, fn) {
             // is empty till handsAfter's re-arm: the main hand's stack from before goes back into the held slot, from the off
             // hand, or (#713 review 2: a spare pickaxe of the same name was equipped above) from the spare's old slot. Only
             // into an empty held slot (#713 review 1: the dig's drop may have refilled it).
-            await heldStackBack(bot, mainBefore, name);
+            await heldStackBack(bot, mainBefore, name, broke);
         }
     }
 }
-/** withOffHandPickaxe's step for a pickaxe that broke in the dig: mainBefore's stack back into the empty held slot. */
-async function heldStackBack(bot, mainBefore, name) {
+/**
+ * withOffHandPickaxe's last step: mainBefore's stack back into an empty held slot (the pickaxe broke in the dig, or the
+ * put-back emptied the slot the dig held it in: the free-slot path). Said as broken only when it broke (#713 round 2).
+ */
+async function heldStackBack(bot, mainBefore, name, broke) {
     if (bot.heldItem || !mainBefore || typeof bot.moveSlotItem !== 'function' || !Number.isInteger(bot.quickBarSlot)) return;
     const held = 36 + bot.quickBarSlot;
     const off = inv.offHand(bot);
@@ -150,7 +157,8 @@ async function heldStackBack(bot, mainBefore, name) {
     if (from == null) return;
     try {
         await bot.moveSlotItem(from, held);
-        console.log(`[hands] the ${name} broke in the dig: the ${mainBefore.name} back in the main hand`);
+        console.log(broke ? `[hands] the ${name} broke in the dig: the ${mainBefore.name} back in the main hand`
+            : `[hands] the ${mainBefore.name} back in the main hand after the dig`);
     } catch (err) { console.warn(`[hands] the ${mainBefore.name} could not go back into the main hand (${err?.message ?? err})`); }
 }
 /**

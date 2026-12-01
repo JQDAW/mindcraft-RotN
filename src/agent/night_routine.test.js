@@ -5045,7 +5045,8 @@ test('#708 round 4 review 1: soak 11 (A1) with a real damage record: the repair 
 });
 
 // #711 round 1 finding 3 (S21-pre): a repair never walks back to its cell (the pickaxe is in the off hand there, and the
-// pathfinder's dig plan cannot see it): every night repair passes stay; a bot pushed out before the repair began gets
+// pathfinder's dig plan cannot see it): every night repair passes stay (#713 round 2 nit: redundant with buildShelter's own
+// label guard, hands.keepsOffHand under REPAIR_LABEL; kept explicit, and this test's fake buildShelter checks the option); a bot pushed out before the repair began gets
 // {outOfCell}, and the next tick checks at once and re-plans from where the bot is (a new shelter), with no CHECK_MS wait.
 test('#711 finding 3 (S21-pre): the night repairs pass stay; pushed out of the cell, the repair does not walk and the next tick re-plans at once', async (t) => {
     const lines = [];
