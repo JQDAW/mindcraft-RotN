@@ -38,7 +38,8 @@ function offHandBot() {
         heldItem: slots[36], quickBarSlot: 0,
         modes: { isOn: () => false, pause() {}, unpause() {} },
         inventory: { slots, items: () => slots.slice(9, 45).filter(Boolean), firstEmptyInventorySlot: () => { const i = slots.findIndex((s, k) => k >= 9 && k < 45 && !s); return i < 0 ? null : i; } },
-        moveSlotItem: (from, to) => { const s = slots[from]; slots[from] = slots[to] ? { ...slots[to], slot: from } : null; slots[to] = s ? { ...s, slot: to } : null; return Promise.resolve(); },
+        // #711 round 2: as mineflayer, the held item is the held hotbar slot's stack after a slot update.
+        moveSlotItem: (from, to) => { const s = slots[from]; slots[from] = slots[to] ? { ...slots[to], slot: from } : null; slots[to] = s ? { ...s, slot: to } : null; bot.heldItem = slots[36 + bot.quickBarSlot] ?? null; return Promise.resolve(); },
         equip: (item, dest) => {
             log.equips.push(`${item.name}@${dest}`);
             const from = slots.findIndex(s => s && s.name === item.name);

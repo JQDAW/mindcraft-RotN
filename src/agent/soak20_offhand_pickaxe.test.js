@@ -212,14 +212,14 @@ test('#711 review 1: breakBlockAt on Underground Biomes rock with the pickaxe on
     for (const rock of ['undergroundbiomes:igneous_stone', 'undergroundbiomes:igneous_cobble']) {
         const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': rock }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 24] } });
         useRegistry(t, w.bot);
-        const equips = [];
-        const equip = w.bot.equip;
-        w.bot.equip = (item, dest) => { equips.push([item?.name, item?.slot, dest]); return equip.call(w.bot, item, dest); };
+        const moves = [];
+        const move = w.bot.moveSlotItem;
+        w.bot.moveSlotItem = (from, to) => { moves.push([from, to]); return move.call(w.bot, from, to); };
         assert.equal(w.bot.blockAt(new Vec3(0, 65, 0)).canHarvest(null), true, `${rock}: vanilla canHarvest says yes by hand (no harvestTools)`);
         assert.equal(await skills.breakBlockAt(w.bot, 0, 65, 0), true, rock);
         assert.equal(w.bot.blockAt(new Vec3(0, 65, 0)).name, 'air');
         assert.equal(offName(w), 'stone_pickaxe', `${rock}: back in the off hand`);
-        assert.deepEqual(equips[0], ['stone_pickaxe', SLOT.OFF_HAND, 'hand'], `${rock}: straight from the off hand (review 4)`);
+        assert.deepEqual(moves[0], [SLOT.OFF_HAND, 36], `${rock}: straight from the off hand into the held slot (review 4, round 2 review 1)`);
     }
     assert.ok(lines.some(l => /^\[hands\] the stone_pickaxe from the off hand to break undergroundbiomes:igneous_stone/.test(l)), lines.join('\n'));
 });
@@ -252,4 +252,47 @@ test('#711 review 2: a modded pickaxe (pyrotech:flint_pickaxe) only in the off h
     assert.notEqual(refused, true);
     assert.equal(n.bot.blockAt(new Vec3(0, 65, 0)).name, 'undergroundbiomes:igneous_stone');
     assert.equal(offName(n), 'shield');
+});
+
+// #711 round 2 review 1 (blocking): bot.equip(off, 'hand') put the pickaxe into mineflayer's rotating hotbar slot with a full
+// hotbar (another stack went to the off hand: no put-back) or an empty one (the held slot moved). Now swapped with the held
+// slot itself: after the dig the held slot and its stack are as before, and the pickaxe is back in the off hand.
+test('#711 round 2 review 1: a full hotbar of distinct items, held slot 3 (oak log): the off hand holds the pickaxe and slot 3 the log after the dig; with an empty hotbar slot the held slot does not move', async (t) => {
+    quiet(t);
+    const hotbar = ['spartanweaponry:club_wood', 'dirt', 'stick', 'log', 'bread', 'torch', 'planks', 'flint', 'string'];
+    const slots = { [SLOT.OFF_HAND]: ['stone_pickaxe', 1] };
+    hotbar.forEach((name, i) => { slots[36 + i] = [name, 1]; });
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'cobblestone' }, slots, quickBarSlot: 3 });
+    useRegistry(t, w.bot);
+    w.bot.tool.equipForBlock = async () => {}; // keep the log held (the reviewer's case: no tool in items() for it)
+    assert.equal(w.bot.heldItem?.name, 'log');
+    assert.equal(await skills.breakBlockAt(w.bot, 0, 65, 0), true);
+    assert.equal(w.bot.blockAt(new Vec3(0, 65, 0)).name, 'air');
+    assert.equal(offName(w), 'stone_pickaxe', 'the pickaxe back in the off hand');
+    assert.equal(w.bot.quickBarSlot, 3, 'the held slot did not move');
+    assert.equal(w.bot.heldItem?.name, 'log', 'the log held again');
+    hotbar.forEach((name, i) => assert.equal(w.bot.inventory.slots[36 + i]?.name, name, `hotbar ${i}`));
+    // An empty hotbar slot: the held slot stays (nit 2: equip moved it from 0 to the empty one).
+    const e = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'cobblestone' }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['spartanweaponry:club_wood', 1] } });
+    __setRegistryForTest(e.bot.registry);
+    e.bot.tool.equipForBlock = async () => {};
+    assert.equal(await skills.breakBlockAt(e.bot, 0, 65, 0), true);
+    assert.equal(offName(e), 'stone_pickaxe');
+    assert.equal(e.bot.quickBarSlot, 0);
+    assert.equal(e.bot.heldItem?.name, 'spartanweaponry:club_wood', 'the club held again');
+});
+
+// #711 round 2 nit 3: decided by the dig rule alone: a modded pickaxe equipForBlock already chose (vanilla canHarvest says
+// no for it on cobble) digs as it is; the off-hand pickaxe is not swapped in for nothing.
+test('#711 round 2 nit 3: a held pyrotech:flint_pickaxe breaks cobblestone with no swap; the off-hand pickaxe stays', async (t) => {
+    quiet(t);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'cobblestone' }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['pyrotech:flint_pickaxe', 1] } });
+    useRegistry(t, w.bot);
+    assert.equal(w.bot.blockAt(new Vec3(0, 65, 0)).canHarvest(w.bot.heldItem.type), false, 'vanilla canHarvest: no');
+    const moves = [];
+    const move = w.bot.moveSlotItem;
+    w.bot.moveSlotItem = (from, to) => { moves.push([from, to]); return move.call(w.bot, from, to); };
+    assert.equal(await skills.breakBlockAt(w.bot, 0, 65, 0), true);
+    assert.deepEqual(moves, [], 'no swap');
+    assert.equal(offName(w), 'stone_pickaxe');
 });
