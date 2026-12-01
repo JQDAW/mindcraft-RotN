@@ -131,6 +131,14 @@ export async function withOffHandPickaxe(bot, fn) {
                     await bot.equip(it, 'off-hand');
                     console.log(`[hands] the ${name} back in the off hand after the dig (a death keeps the off hand)`);
                 } catch (err) { console.warn(`[hands] the ${name} could not go back into the off hand (${err?.message ?? err})`); }
+            } else if (now && !bot.heldItem && typeof bot.moveSlotItem === 'function' && Number.isInteger(bot.quickBarSlot)) {
+                // #711 round 3 nit 1 (S21-pre): the pickaxe broke in the dig (it was swapped into the held slot): the main
+                // hand's stack from before, now in the off hand, goes back into the held slot (the main hand was empty till
+                // handsAfter's re-arm).
+                try {
+                    await bot.moveSlotItem(inv.OFF_HAND, 36 + bot.quickBarSlot);
+                    console.log(`[hands] the ${name} broke in the dig: the ${now.name} back in the main hand`);
+                } catch (err) { console.warn(`[hands] the ${now.name} could not go back into the main hand (${err?.message ?? err})`); }
             }
         }
     }

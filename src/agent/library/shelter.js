@@ -793,7 +793,7 @@ async function pickaxeFor(bot, level) {
  * @returns {Promise<{closed: boolean, feet: Vec3|null, placed: number, missing: Vec3[], soft: number, line: string}>}
  *   line: what it logged; soft: the dirt blocks in its walls and roof.
  */
-export async function buildShelter(bot, { site = null, radius = 4, keepSoft = false, tolerateBody = false, craft = craftRecipe, skip = [], avoid = null, abort = null, floodCheck = false, roofRetry = false } = {}) {
+export async function buildShelter(bot, { site = null, radius = 4, keepSoft = false, tolerateBody = false, craft = craftRecipe, skip = [], avoid = null, abort = null, floodCheck = false, roofRetry = false, stay = false } = {}) {
     // #470 review 2: skip: cells a mob holds, left out of a repair (the bot has no weapon to hit it out).
     const skipKeys = new Set(skip.map(key));
     // #696 review 2: the pile kinds refused for want of room in this build (craftMore says it once, not per cell).
@@ -889,6 +889,13 @@ export async function buildShelter(bot, { site = null, radius = 4, keepSoft = fa
     }
     const { feet } = plan;
 
+    // #711 round 1 finding 3 (S21-pre): a repair (stay) never walks back to its cell: the night's repairs keep the pickaxe
+    // in the off hand (hands.KEEP_OFF_HAND), where the pathfinder's dig plan cannot see it. A bot pushed out of the cell
+    // gets {outOfCell}, and the night routine re-plans from where it is (a new shelter).
+    if (stay && !bot.entity.position.floored().equals(feet)) {
+        const r = refuse(feet, plan.todo, `Not repairing the shelter at ${at(feet)}: you are at ${at(bot.entity.position.floored())}, not in its cell (no walk back during a repair).`);
+        return { ...r, outOfCell: true };
+    }
     if (!bot.entity.position.floored().equals(feet)) {
         try { await goToGoal(bot, new pf.goals.GoalBlock(feet.x, feet.y, feet.z)); } catch { /* checked below */ }
         if (!bot.entity.position.floored().equals(feet))

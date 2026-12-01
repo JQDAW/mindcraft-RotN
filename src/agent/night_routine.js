@@ -991,7 +991,7 @@ function capSeal(agent, n, ops) {
         return null;
     }
     line(agent, `[night] morning: closing the opening at ${cells} before leaving`);
-    startJob(agent, n, REPAIR_LABEL, () => ops.buildShelter(bot, { site: n.site, keepSoft: true, tolerateBody: n.tolerated }), (r) => {
+    startJob(agent, n, REPAIR_LABEL, () => ops.buildShelter(bot, { site: n.site, keepSoft: true, tolerateBody: n.tolerated, stay: true }), (r) => {
         if (r?.closed) { bot.rotnSheltered = true; console.log(`[night] morning: the shelter at ${at(n.site)} is closed again`); return; }
         line(agent, `[night] morning: the opening at ${cells} did not close (${r?.line ?? 'no result'}); leaving with it open`);
     });
@@ -1024,7 +1024,7 @@ function closeQuarters(agent, n, ops, { when = 'morning: ' } = {}) {
     if (todo.length && !held.length && !cornered && n.closeSealTried !== sealKey) {
         n.closeSealTried = sealKey;
         said(`seal:${todo.map(key3).join(';')}`, `${lead}; closing the shelter again at ${todo.map(at).join('; ')}`);
-        startJob(agent, n, REPAIR_LABEL, () => ops.buildShelter(bot, { site: n.site, keepSoft: true, tolerateBody: n.tolerated }), (r) => {
+        startJob(agent, n, REPAIR_LABEL, () => ops.buildShelter(bot, { site: n.site, keepSoft: true, tolerateBody: n.tolerated, stay: true }), (r) => {
             if (r?.closed) { bot.rotnSheltered = true; n.handFight = false; console.log(`[night] ${when}the shelter at ${at(n.site)} is closed again`); }
         });
         return 'night:inside';
@@ -2496,7 +2496,10 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
             // #584 review 1: a repair that would stop at once is not started.
             const already = abort();
             if (already) { sayAbort(`[night] not repairing now: ${already}; deciding again`, `now:${already}`); return 'night:inside'; }
-            startJob(agent, n, REPAIR_LABEL, () => ops.buildShelter(bot, { site: n.site, keepSoft: true, tolerateBody, abort, ...(skip.length ? { skip } : {}) }), (r) => {
+            startJob(agent, n, REPAIR_LABEL, () => ops.buildShelter(bot, { site: n.site, keepSoft: true, tolerateBody, abort, stay: true, ...(skip.length ? { skip } : {}) }), (r) => {
+                // #711 round 1 finding 3 (S21-pre): pushed out of the cell before the repair began: no walk back (the pickaxe
+                // is in the off hand); the next tick checks at once and re-plans from where the bot is (a new shelter).
+                if (r?.outOfCell) { console.log(`[night] not repairing: ${r.line} Deciding again`); n.repairStall = null; n.checkedAt = -Infinity; return; }
                 if (r?.aborted) { sayAbort(`[night] the repair stopped: ${r.aborted}; deciding again`, r.aborted); n.repairStall = null; return; }
                 // Soak 11 (G1): every cell placed, but a hostile is inside: not closed; the next tick sees it.
                 if (r?.inside) { line(agent, `[night] the repair placed every cell, but ${aMob(r.inside.name ?? 'hostile mob')} is inside the shelter: not closed; deciding again`); n.repairStall = null; return; }
