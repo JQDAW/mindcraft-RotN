@@ -22,7 +22,8 @@
 //       a shortened output of a command that collects or crafts, which may hide a craft),
 //       each failure (a command with those args that ran and failed around `<n> min ago`; failed = its `[result]` line's
 //       ok=false, not interrupted (soak 20), else the output's words; #675's merged `!cmd(args) xN:`
-//       needs exactly N such failures with the full args, each within failureHoldMin of the next) and each collect (`Collected N <item>` around its time; soak 18
+//       needs exactly N such failures with the full args and the same memory key, each within failureHoldMin of the
+//       next; the key is the `[result]` code, or the why when there is none, as memory_facts.js recordFailure: soak 21) and each collect (`Collected N <item>` around its time; soak 18
 //       (B3): with none, a scripted job's run or a collecting or crafting command's shortened output in that time
 //       leaves it unverifiable; a job with no end line ends at the next job's start or after bracketMin). A
 //       field is a match, a miss, or unverifiable (no state line in the window). n/a with no facts line (the
@@ -40,7 +41,7 @@
 //       separate count (`planAfterDefer`): a `!getCraftingPlan` of a target (or its chain) asked again within `deferMin`
 //       after the model said it would drop or defer that target. The chain: the plans asked from the reply's first try
 //       at the named target (a `!craftRecipe` or `!getCraftingPlan`, within `repeatMin` before it) to the reply.
-import { looksFailed } from '../../src/agent/memory_facts.js';
+import { looksFailed, failureWhy } from '../../src/agent/memory_facts.js';
 import { ROTN_EARLY_GAME } from '../../src/agent/agenda.js';
 
 // The numbered agenda steps (`step N of 11`), the same order in every release since rotn-v0.1.5; a goal line naming a
@@ -102,6 +103,11 @@ const SPAN_CHANGE = /^(Placed \S*(cobble|stone)|\[night\] |\[shelter\] |\[death\
 // #705 review 2: an output line that shows the inventory changed, even when the command failed.
 const CHANGED_OUTPUT = /(^|\n)(Successfully crafted |Collected [1-9]|Crafted [1-9]|Placed )|you now have \d+ /;
 const argsKey = (a) => String(a ?? '').replace(/[[\]"'\s]/g, '');
+// The `[result]` line's why (results.js resultLine writes it with JSON.stringify), or null.
+const RESULT_WHY = / why=(".*")$/;
+const resultWhy = (msg) => { const w = RESULT_WHY.exec(msg); if (!w) return null; try { return JSON.parse(w[1]); } catch { return null; } };
+// memory_facts.js recordFailure's why: trimmed, clipped to failureWhyMax (100) with `...`, 'no reason given' when none.
+const clipWhy = (w) => { const s = String(w ?? 'no reason given').trim(); return s.length > 100 ? `${s.slice(0, 97)}...` : s; };
 const COLLECTED = /^Collected (\d+) (\S+?)(?:[ ,.(]|$)/;
 // Soak 19 (#690, misses 2-5): a cobblestone collect's rock route ends with its count as this line, not `Collected N
 // cobblestone`; `(instead of X)` when the collect asked for a stone X (the facts then say `got N X`).
@@ -269,9 +275,13 @@ function stateOf(lines, chat) {
 }
 
 /**
- * Executed commands: [{t, n, cmd: '!name', args: 'normalized', key, output, failed}]. `failed` follows the command's
+ * Executed commands: [{t, n, cmd: '!name', args: 'normalized', key, output, failed, code, why}]. `failed` follows the command's
  * `[result]` line when it has one (soak 20, #701: `Cobblestone takes 4 rocks of one kind, …` has no failure word, but its
  * result is ok=false), else `looksFailed(output)` (releases before round 17 K, and commands with no structured result).
+ * `code` is that `[result]` line's code (null with none, and null for `code=failed`: results.js resultLine writes that for
+ * an ok=false result with no code, which recordFailure keys on its why; #715 review 1); `why` is the output's reason as the memory records it with no
+ * code (memory_facts.js failureWhy, clipped to failureWhyMax). Soak 21: the memory merges a repeat into `xN` by the
+ * command and its code (or its why), so the checker's xN chain does too.
  */
 export function executedCommands(lines) {
     const out = [];
@@ -281,7 +291,7 @@ export function executedCommands(lines) {
         const l = lines[i];
         let m;
         if ((m = PARSED_ONE.exec(l.msg))) { pending = { cmd: m[1], args: m[2] }; result = null; continue; }
-        if ((m = RESULT_LINE.exec(l.msg))) { result = { cmd: m[1], args: argsKey(m[2]), ok: m[3] === 'true', code: m[4] }; continue; }
+        if ((m = RESULT_LINE.exec(l.msg))) { result = { cmd: m[1], args: argsKey(m[2]), ok: m[3] === 'true', code: m[4], why: resultWhy(l.msg) }; continue; }
         if (PARSED_OPEN.test(l.msg)) {
             result = null;
             let name = null, args = '';
@@ -307,7 +317,8 @@ export function executedCommands(lines) {
         const failed = own ? !result.ok && result.code !== 'interrupted' : looksFailed(output);
         // #705 review 2: a failed command can still have changed the inventory (soak 20 2236-2249: 2 cobble crafted, then
         // ok=false code=missing); I14's "no change between" reads this, not `failed`.
-        out.push({ t: l.t, n: l.n, cmd: m[1], args, key: `${m[1]}(${args})`, output, failed, changed: CHANGED_OUTPUT.test(output) });
+        out.push({ t: l.t, n: l.n, cmd: m[1], args, key: `${m[1]}(${args})`, output, failed, changed: CHANGED_OUTPUT.test(output),
+            code: own && result.code !== 'failed' ? result.code : null, why: clipWhy((own && result.why) || failureWhy(output)) });
         pending = null; result = null;
     }
     return out;
@@ -516,25 +527,33 @@ export function memoryFactsCheck(lines, chat = []) {
         // (#650 review 8: typed by a player, run outside the agent's command log), is unverifiable.
         for (const line of f.failures) {
             // Round 17 K (#675): a repeat within the memory's 5-min hold is merged into one entry, `!cmd(args) x2: why`.
-            const fm = /^(![A-Za-z]+)(?:\((.*?)\))?(?: x(\d+))?: .*\((just now|\d+ min ago)\b/.exec(line);
+            const fm = /^(![A-Za-z]+)(?:\((.*?)\))?(?: x(\d+))?: (.*)\((just now|\d+ min ago)\b/.exec(line);
             if (!fm) { judge('failure', null, l, {}); continue; }
-            const ago = agoMin(fm[4]);
+            const ago = agoMin(fm[5]);
             const times = fm[3] ? Number(fm[3]) : 1;
             const args = (fm[2] ?? '').replace(/"/g, '\'').replace(/\s+/g, ' ').trim();
             const lo = t - (ago + 1.5) * 60_000, hi = t - Math.max(0, ago - 1.5) * 60_000;
             const ran = cmds.filter(c => c.cmd === fm[1] && c.t >= lo && c.t <= hi);
             const same = (c) => c.failed && (!args || c.args.replace(/\s+/g, ' ').includes(args.split(',')[0].trim()));
             let hit = ran.some(same);
-            // xN (#677 review 4): exactly N failed runs with the full args (the memory's key), each within failureHoldMin of
-            // the next, ending at the newest one in the window. A command the memory clipped (`...`) matches by its start.
+            // xN (#677 review 4): exactly N failed runs with the full args, each within failureHoldMin of the next, ending at
+            // the newest one in the window. A command the memory clipped (`...`) matches by its start. Soak 21 (#712 note 1):
+            // the memory merges a repeat only with the same key, the command and its `[result]` code (or its why when it has
+            // no code; memory_facts.js recordFailure), so `!forage x2: Not foraging: …` counts the `foraged-here` refusals
+            // and not the `nothing-ripe` ones between them. The chain is the runs with the key of the newest run in the
+            // window whose why starts like the entry's (the newest run in the window when none does).
             if (hit && times > 1) {
                 const norm2 = (x) => x.replace(/"/g, '\'').replace(/\s+/g, ' ').trim();
                 const want = norm2(fm[2] ?? '');
                 const full = (c) => c.failed && (/\.\.\.$/.test(want) ? norm2(c.args).startsWith(want.slice(0, -3)) : norm2(c.args) === want);
-                const runs = cmds.filter(c => c.cmd === fm[1] && c.t <= hi && full(c));
-                const last = runs.findLastIndex(c => c.t >= lo);
-                let k = last < 0 ? 0 : 1;
-                while (last - k >= 0 && runs[last - k + 1].t - runs[last - k].t <= MEMORY_CHECKS.failureHoldMin * 60_000) k++;
+                const memKey = (c) => (c.code ? `code:${c.code}` : `why:${c.why}`);
+                const said = norm2(fm[4]).replace(/\.\.\.$/, '').slice(0, 40);
+                const inWindow = cmds.filter(c => c.cmd === fm[1] && c.t >= lo && c.t <= hi && full(c));
+                const anchor = inWindow.findLast(c => said && norm2(c.why).startsWith(said)) ?? inWindow.at(-1);
+                const runs = anchor ? cmds.filter(c => c.cmd === fm[1] && c.t <= anchor.t && full(c) && memKey(c) === memKey(anchor)) : [];
+                let k = runs.length ? 1 : 0;
+                // #715 review 2: strictly less than the hold, as the memory's `when - e.at < failureHoldMs`.
+                while (runs.length - 1 - k >= 0 && runs[runs.length - k].t - runs[runs.length - 1 - k].t < MEMORY_CHECKS.failureHoldMin * 60_000) k++;
                 hit = k === times;
             }
             judge('failure', ran.length ? hit : null, l, { said: `${fm[1]}(${fm[2] ?? ''})${times > 1 ? ` x${times}` : ''}`, ago });

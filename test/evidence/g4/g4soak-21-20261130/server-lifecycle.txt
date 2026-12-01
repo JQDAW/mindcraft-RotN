@@ -1,0 +1,53 @@
+## preflight in the batch checkout (2026-11-30 23:07 UTC, before up)
+batch checkout: rotn-v0.1.27 d712ea50327081c410da849f522e297e39ff6e17
+node_modules: cp -a from the harness-ops worktree (package.json, package-lock.json, patches/ byte-identical to the tag), then npx patch-package --error-on-fail: 9 of 9 applied
+respawnHeldSlotSent in node_modules/mineflayer/lib/plugins/inventory.js: 2
+node --test packages/forge-bridge/test/respawn-held-slot-e2e.test.js: # pass 1 # fail 0 
+2026-11-30T23:07:45Z
+
+## test-server.sh up --yes --seed 1880465901402976865 --ttl-hours 4 --allow-from <ip>/32 --allow-from <ip>/32 (2026-11-30 23:08-23:11 UTC)
+[test-server 23:08:05] sweeper OK: scheduled run 46532029712 on JQDAW/mindcraft-RotN succeeded 11 min ago (limit 120 min)
+[test-server 23:08:05] plan: cpx42 in nbg1 at EUR 0.1381/h gross; worst case (TTL 4h, sweeper deletes it) ~5 billed hours, EUR 0.69 plus Primary IPv4
+[test-server 23:08:05] creating mcr-test-20261130-230801: delete-after 2026-12-01T03:08:05Z (TTL 4h)
+Server <server-id> created
+[test-server 23:08:15] server mcr-test-20261130-230801 is at <ip>
+[test-server 23:08:15] waiting for SSH and the build (up to 120 min)
+[test-server 23:08:25] phase: unreachable
+[test-server 23:08:42] phase: booting:running
+[test-server 23:08:57] phase: unpack
+[test-server 23:09:13] phase: starting
+[test-server 23:11:02] phase: ready
+[test-server 23:11:03] mod-director: pinned mods/esmtweaks-1.12.2-0.4.5.jar sha256 b57590bfb8d0fcb343af837a818efd8e4bcf7d6cea9a74e73da188e98235f933 OK
+[test-server 23:11:03] mod-director: OK: 1 pinned download(s) match; 337 jars of the pinned zip match; 0 extra mod(s)
+status-ping {"version":"1.12.2","protocol":340,"modinfoType":"FML","modCount":346,"forge":"14.23.5.2860","jeid":"2.2.2","playersOnline":0,"playersMax":10}
+[test-server 23:11:04] READY: mcr-test-20261130-230801 at <ip>:25565 (delete-after 2026-12-01T03:08:05Z); state in <local>/.mindcraft-rotn/test-server/active/mcr-test-20261130-230801
+
+## test-server.sh starts and the seed, right after up (23:11)
+starts=1 files=1
+[23:11:08] [Server thread/INFO] [net.minecraft.server.dedicated.DedicatedServer]: Seed: 1880465901402976865
+
+## test-server.sh log 200000 since-start (after the run, 01:16), header
+##rotn-test since-start files=2026-11-30-1.log.gz,latest.log found=1 lines=21288 over=0 nonempty=21280
+
+## test-server.sh starts (after the run, before down)
+starts=1 files=2
+
+## test-server.sh console save-all flush (01:16:16)
+[01:16:16] [Server thread/INFO] [net.minecraft.server.dedicated.DedicatedServer]: Flushing completed
+[01:16:16] [Server thread/INFO] [net.minecraft.server.dedicated.DedicatedServer]: Saved the world
+
+## the seed and world spawn, read offline from the fetched world/level.dat (Data.RandomSeed, SpawnX/Y/Z)
+RandomSeed 1880465901402976865 spawn -48 66 -64
+
+## server.properties (fetched after the run): spawn protection
+spawn-protection=0
+
+## test-server.sh down --yes
+[test-server 01:16:37] deleting batch mcr-test-20261130-230801 (selector purpose=mindcraft-rotn-test,batch=mcr-test-20261130-230801)
+[test-server 01:16:50] batch mcr-test-20261130-230801: ran 128 min, billed ~3h, est. EUR 0.4143 (excl. IPv4)
+[test-server 01:16:50] verified gone: server, Primary IPv4 and SSH key of mcr-test-20261130-230801
+
+## Hetzner counts after down (hcloud <resource> list -o noheader | grep -c .)
+2026-12-01T01:16:50Z
+server 0
+primary-ip 0

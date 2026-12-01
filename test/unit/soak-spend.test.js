@@ -70,11 +70,11 @@ test('soak 14: a summary and a command call overlap and the command reply comes 
 
 test('a failed summary (`[memory] summary returned …`) is a summary; a call not clearly paired falls back to the prompt size and is counted', () => {
     // The real order (#607 review 1): openrouter.js ends an empty reply with `Empty content returned` (no
-    // `Received.`), and history.js then logs `[memory] summary returned an empty reply`.
+    // `Received.`) and hands on 'No response received.', so history.js logs it as a failure reply (#613 review a).
     const failed = [
         ...call('10:00:00', 900, 5, 0.0001, 0),
-        L('10:00:00', 'Empty content returned (model x/y, finish_reason length)'),
-        L('10:00:00', '[memory] summary returned an empty reply; keeping the previous memory'),
+        L('10:00:00', 'Empty content returned (model x/y, finish_reason stop)'),
+        L('10:00:00', '[memory] summary returned failure reply "No response received."; keeping the previous memory'),
     ];
     assert.deepEqual(calls(parseJournal(failed.join('\n'))).list.map(c => c.kind), ['summary']);
     // A command whose reply had no choices: `No completion or choices returned` ends it; agent.js goes on.
@@ -106,7 +106,7 @@ test('a failed summary (`[memory] summary returned …`) is a summary; a call no
     const threw = [
         L('10:00:07', '[memory] summary turns 10 kept 5'),
         L('10:00:07', 'Error while awaiting response: 502'),
-        L('10:00:07', '[memory] summary failed (502); keeping the previous memory'),
+        L('10:00:07', '[memory] summary returned failure reply "My brain disconnected, try again."; keeping the previous memory'),
         ...command('10:00:08', 4000, 10, 0.0001, 5),
     ].join('\n');
     const t = soakSpend(threw);
@@ -114,6 +114,33 @@ test('a failed summary (`[memory] summary returned …`) is a summary; a call no
     assert.equal(t.memory.calls, 0);
     assert.match(render(t), /; 1 summary end lines with no reply \(summaries whose request failed\)\./);
     assert.doesNotMatch(render(t), /\*\*1 summary end/);
+});
+
+test('#613 review b: a finish_reason length reply prints its usage, then throws: the await error right after it is its reply end', () => {
+    // openrouter.js: provider, usage and reasoning lines, then `throw new Error('Context length exceeded')` into its own
+    // catch (`Error while awaiting response: …`), and history.js gets 'My brain disconnected, try again.'.
+    const length = (time, prompt) => [
+        L(time, '[openrouter] provider Wafer, finish_reason length, content 0 chars'),
+        L(time, `[openrouter] usage prompt_tokens ${prompt}, completion_tokens 4096, cost_usd 0.002`),
+        L(time, '[openrouter] reasoning_tokens 4096'),
+        L(time, 'Error while awaiting response: Context length exceeded'),
+    ];
+    const summary = [...length('10:00:00', 5000), L('10:00:00', '[memory] summary returned failure reply "My brain disconnected, try again."; keeping the previous memory')];
+    assert.deepEqual(calls(parseJournal(summary.join('\n'))).list.map(c => c.kind), ['summary']);
+    const s = soakSpend(summary.join('\n'));
+    assert.deepEqual([s.unclear, s.orphanEnds, s.memory.calls], [0, 0, 1]);
+    const command = [...length('10:00:01', 5000), L('10:00:01', 'Generated response: My brain disconnected, try again.')];
+    assert.deepEqual(calls(parseJournal(command.join('\n'))).list.map(c => c.kind), ['command']);
+    // with no reasoning line the usage line is the call's last own line
+    const noReasoning = [...length('10:00:02', 5000).filter(l => !/reasoning_tokens/.test(l)), L('10:00:02', 'Generated response: My brain disconnected, try again.')];
+    assert.deepEqual(calls(parseJournal(noReasoning.join('\n'))).list.map(c => c.kind), ['command']);
+    // an await error with another line between it and the last call's own lines is no reply end (it may be another
+    // request's): the call stays unclear and the summary end line is an orphan, as before
+    const apart = [...length('10:00:03', 5000).slice(0, 3), L('10:00:03', 'Awaiting openrouter api response...'),
+        L('10:00:03', 'Error while awaiting response: 502'),
+        L('10:00:03', '[memory] summary returned failure reply "My brain disconnected, try again."; keeping the previous memory')];
+    const a = calls(parseJournal(apart.join('\n')));
+    assert.deepEqual([a.list.map(c => c.kind), a.unclear, a.orphanEnds], [['unclear'], 1, 1]);
 });
 
 test('windows: a night from sunset (or "it is night") to its first [night] morning line; a call at the boundary goes to the next window', () => {
