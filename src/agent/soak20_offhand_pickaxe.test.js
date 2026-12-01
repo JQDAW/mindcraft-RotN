@@ -25,7 +25,7 @@ test('soak 20 (S20b, 5c): withOffHandPickaxe puts the off-hand pickaxe a dig too
     });
     assert.equal(r, 'dug');
     assert.equal(offName(w), 'stone_pickaxe', 'back in the off hand');
-    assert.ok(lines.some(l => /^\[hands\] the stone_pickaxe back in the off hand after the night dig/.test(l)), lines.join('\n'));
+    assert.ok(lines.some(l => /^\[hands\] the stone_pickaxe back in the off hand after the dig/.test(l)), lines.join('\n'));
     await assert.rejects(skills.withOffHandPickaxe(w.bot, async () => { await skills.offHandToolBack(w.bot); throw new Error('dig failed'); }), /dig failed/);
     assert.equal(offName(w), 'stone_pickaxe', 'also after a throw');
     // The off hand held no pickaxe (a weapon, or nothing): nothing moves.
@@ -199,5 +199,57 @@ test('S20c-2: breakBlockAt\'s fallback: a full inventory swaps the pickaxe in an
     __setRegistryForTest(n.bot.registry);
     assert.equal(await skills.breakBlockAt(n.bot, 0, 65, 0), false);
     assert.equal(n.bot.blockAt(new Vec3(0, 65, 0)).name, 'cobblestone');
+    assert.equal(offName(n), 'shield');
+});
+
+// #711 review 1, 2 (the lead: in this PR; UB rock is most of the stone the bot meets): the fallback decides by the pack's
+// dig rule (bot.digTime), not vanilla canHarvest: forge-bridge leaves harvestTools unset for modded blocks, so on
+// undergroundbiomes rock the fallback was skipped and the bot.dig wrapper took the pickaxe and never put it back; and a
+// modded pickaxe (rotn-data toolClasses only) is no vanilla harvest tool for cobble. Review 4: straight into the hand.
+test('#711 review 1: breakBlockAt on Underground Biomes rock with the pickaxe only in the off hand: broken, the pickaxe back in the off hand; taken straight from slot 45', async (t) => {
+    const lines = [];
+    quiet(t, lines);
+    for (const rock of ['undergroundbiomes:igneous_stone', 'undergroundbiomes:igneous_cobble']) {
+        const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': rock }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 24] } });
+        useRegistry(t, w.bot);
+        const equips = [];
+        const equip = w.bot.equip;
+        w.bot.equip = (item, dest) => { equips.push([item?.name, item?.slot, dest]); return equip.call(w.bot, item, dest); };
+        assert.equal(w.bot.blockAt(new Vec3(0, 65, 0)).canHarvest(null), true, `${rock}: vanilla canHarvest says yes by hand (no harvestTools)`);
+        assert.equal(await skills.breakBlockAt(w.bot, 0, 65, 0), true, rock);
+        assert.equal(w.bot.blockAt(new Vec3(0, 65, 0)).name, 'air');
+        assert.equal(offName(w), 'stone_pickaxe', `${rock}: back in the off hand`);
+        assert.deepEqual(equips[0], ['stone_pickaxe', SLOT.OFF_HAND, 'hand'], `${rock}: straight from the off hand (review 4)`);
+    }
+    assert.ok(lines.some(l => /^\[hands\] the stone_pickaxe from the off hand to break undergroundbiomes:igneous_stone/.test(l)), lines.join('\n'));
+});
+
+test('#711 review 1: a repair clears Underground Biomes rock with the pickaxe only in the off hand, and the off hand holds it right after (a death there keeps it)', async (t) => {
+    quiet(t);
+    const { ActionManager } = await import('./action_manager.js');
+    const { REPAIR_LABEL } = await import('./library/night.js');
+    const { clearSpace } = await import('./library/shelter.js');
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'undergroundbiomes:igneous_cobble' }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['dirt', 24] } });
+    useRegistry(t, w.bot);
+    const manager = new ActionManager({ bot: w.bot, clearBotLogs() {}, cleanKill() {} });
+    let ok = null, atDeath = null;
+    await manager.runAction(REPAIR_LABEL, async () => { ok = await clearSpace(w.bot, new Vec3(0, 65, 0)); atDeath = offName(w); }, { timeout: 0 });
+    assert.equal(ok, true);
+    assert.equal(atDeath, 'stone_pickaxe');
+});
+
+test('#711 review 2: a modded pickaxe (pyrotech:flint_pickaxe) only in the off hand breaks vanilla cobblestone and goes back; with no pickaxe UB rock stays', async (t) => {
+    quiet(t);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'cobblestone' }, slots: { [SLOT.OFF_HAND]: ['pyrotech:flint_pickaxe', 1], 36: ['dirt', 24] } });
+    useRegistry(t, w.bot);
+    assert.equal(await skills.breakBlockAt(w.bot, 0, 65, 0), true);
+    assert.equal(w.bot.blockAt(new Vec3(0, 65, 0)).name, 'air');
+    assert.equal(offName(w), 'pyrotech:flint_pickaxe');
+    const n = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'undergroundbiomes:igneous_stone' }, slots: { [SLOT.OFF_HAND]: ['shield', 1], 36: ['dirt', 24] } });
+    __setRegistryForTest(n.bot.registry);
+    let refused = null;
+    try { refused = await skills.breakBlockAt(n.bot, 0, 65, 0); } catch { refused = 'threw'; }
+    assert.notEqual(refused, true);
+    assert.equal(n.bot.blockAt(new Vec3(0, 65, 0)).name, 'undergroundbiomes:igneous_stone');
     assert.equal(offName(n), 'shield');
 });

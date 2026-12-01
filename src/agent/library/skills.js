@@ -129,7 +129,7 @@ export async function withOffHandPickaxe(bot, fn) {
             if (it) {
                 try {
                     await bot.equip(it, 'off-hand');
-                    console.log(`[hands] the ${name} back in the off hand after the night dig (a death keeps the off hand)`);
+                    console.log(`[hands] the ${name} back in the off hand after the dig (a death keeps the off hand)`);
                 } catch (err) { console.warn(`[hands] the ${name} could not go back into the off hand (${err?.message ?? err})`); }
             }
         }
@@ -3596,22 +3596,28 @@ export async function breakBlockAt(bot, x, y, z) {
         if (bot.game.gameMode !== 'creative') {
             await bot.tool.equipForBlock(block);
             const itemId = bot.heldItem ? bot.heldItem.type : null
-            if (!block.canHarvest(itemId)) {
-                // Soak 20 (S20c-2, #708 round 3 review 1 (b)): equipForBlock (mineflayer-tool) reads items() (slots 9-44)
-                // only, so a pickaxe kept in the off hand (the night's jobs, hands.KEEP_OFF_HAND) was never chosen and
-                // cobble or stone stayed. It is taken into the hand for this dig and put back into the off hand right
-                // after it (withOffHandPickaxe: a death later in the job keeps it).
-                const off = inv.offHand(bot);
-                if (off && isPickaxeItem(off) && block.canHarvest(off.type)) {
-                    return await withOffHandPickaxe(bot, async () => {
-                        if (!await offHandPickInHand(bot, off.name)) {
+            // Soak 20 (S20c-2, #708 round 3 review 1 (b)): equipForBlock (mineflayer-tool) reads items() (slots 9-44) only, so
+            // a pickaxe kept in the off hand (the night's jobs, hands.KEEP_OFF_HAND) was never chosen and cobble or stone
+            // stayed. When the held item cannot dig the block, the off-hand pickaxe is taken into the hand for this dig, and
+            // whatever took it (here, or the bot.dig wrapper) it goes back into the off hand right after the dig
+            // (withOffHandPickaxe: a death later in the job keeps it). #711 review 1, 2: decided by the pack's dig rule
+            // (bot.digTime, as the bot.dig wrapper and pit.js), not vanilla canHarvest alone: forge-bridge leaves
+            // harvestTools unset for modded blocks (Underground Biomes rock: canHarvest says yes by hand), and a modded
+            // pickaxe is no vanilla harvest tool for cobble.
+            const off = inv.offHand(bot);
+            if (off && isPickaxeItem(off)) {
+                return await withOffHandPickaxe(bot, async () => {
+                    if (!block.canHarvest(itemId) || !heldDigs(bot, block)) {
+                        if (!await offHandPickInHand(bot, off) || !heldDigs(bot, block)) {
                             log(bot, `Don't have right tools to break ${block.name}.`);
                             return false;
                         }
                         console.log(`[hands] the ${off.name} from the off hand to break ${block.name}`);
-                        return await digBlockAt(bot, block, x, y, z);
-                    });
-                }
+                    }
+                    return await digBlockAt(bot, block, x, y, z);
+                });
+            }
+            if (!block.canHarvest(itemId)) {
                 log(bot, `Don't have right tools to break ${block.name}.`);
                 return false;
             }
@@ -3623,14 +3629,19 @@ export async function breakBlockAt(bot, x, y, z) {
         return false;
     }
 }
-/** S20c-2: the off-hand pickaxe out of the off hand (offHandToolBack) and into the main hand; whether it is held. */
-async function offHandPickInHand(bot, name) {
-    try { await offHandToolBack(bot); } catch { /* checked below */ }
-    if (bot.heldItem?.name === name) return true;
-    const pick = inv.view(bot).usable.find(i => i.name === name);
-    if (!pick) return false;
-    try { await bot.equip(pick, 'hand'); } catch { return false; }
-    return bot.heldItem?.name === name;
+/**
+ * S20c-2: the off-hand pickaxe into the main hand; whether it is held. #711 review 4: straight (bot.equip from slot 45 swaps
+ * it with the main hand's stack, which goes into the off hand), never through an inventory slot first: no click leaves it
+ * outside both hands. withOffHandPickaxe swaps it back after the dig.
+ */
+async function offHandPickInHand(bot, off) {
+    try { await bot.equip(off, 'hand'); } catch { /* checked below */ }
+    return bot.heldItem?.name === off.name;
+}
+/** Whether the held item can dig the block by the pack's dig rule (bot.digTime finite, as hands.js); unknown: yes. */
+function heldDigs(bot, block) {
+    if (typeof bot.digTime !== 'function') return true;
+    try { return Number.isFinite(bot.digTime(block)); } catch { return true; }
 }
 /** breakBlockAt's dig with the held item: the Tool Progression refusal said, false; true when dug. */
 async function digBlockAt(bot, block, x, y, z) {
