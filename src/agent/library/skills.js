@@ -129,7 +129,7 @@ export async function withOffHandPickaxe(bot, fn) {
             if (it) {
                 try {
                     await bot.equip(it, 'off-hand');
-                    console.log(`[hands] the ${name} back in the off hand after the night dig (a death keeps the off hand)`);
+                    console.log(`[hands] the ${name} back in the off hand after the dig (a death keeps the off hand)`);
                 } catch (err) { console.warn(`[hands] the ${name} could not go back into the off hand (${err?.message ?? err})`); }
             }
         }
@@ -3596,24 +3596,76 @@ export async function breakBlockAt(bot, x, y, z) {
         if (bot.game.gameMode !== 'creative') {
             await bot.tool.equipForBlock(block);
             const itemId = bot.heldItem ? bot.heldItem.type : null
+            // Soak 20 (S20c-2, #708 round 3 review 1 (b)): equipForBlock (mineflayer-tool) reads items() (slots 9-44) only, so
+            // a pickaxe kept in the off hand (the night's jobs, hands.KEEP_OFF_HAND) was never chosen and cobble or stone
+            // stayed. When the held item cannot dig the block, the off-hand pickaxe is taken into the hand for this dig, and
+            // whatever took it (here, or the bot.dig wrapper) it goes back into the off hand right after the dig
+            // (withOffHandPickaxe: a death later in the job keeps it). #711 review 1, 2: decided by the pack's dig rule
+            // (bot.digTime, as the bot.dig wrapper and pit.js), not vanilla canHarvest alone: forge-bridge leaves
+            // harvestTools unset for modded blocks (Underground Biomes rock: canHarvest says yes by hand), and a modded
+            // pickaxe is no vanilla harvest tool for cobble.
+            const off = inv.offHand(bot);
+            if (off && isPickaxeItem(off)) {
+                return await withOffHandPickaxe(bot, async () => {
+                    // #711 round 2 nit 3: the dig rule alone (vanilla canHarvest only when bot.digTime is missing): a modded
+                    // pickaxe equipForBlock already chose is not swapped for nothing.
+                    if (!heldDigs(bot, block)) {
+                        if (!await offHandPickInHand(bot, off) || !heldDigs(bot, block)) {
+                            log(bot, `Don't have right tools to break ${block.name}.`);
+                            return false;
+                        }
+                        console.log(`[hands] the ${off.name} from the off hand to break ${block.name}`);
+                    }
+                    return await digBlockAt(bot, block, x, y, z);
+                });
+            }
             if (!block.canHarvest(itemId)) {
                 log(bot, `Don't have right tools to break ${block.name}.`);
                 return false;
             }
         }
-        try { await bot.dig(block, true); }
-        catch (err) {
-            const name = toolProgressionBlock(err);
-            if (!name) throw err;
-            log(bot, `Cannot break the block at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}: ${betterToolText(name, block)}`);
-            return false;
-        }
-        log(bot, `Broke ${block.name} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
+        return await digBlockAt(bot, block, x, y, z);
     }
     else {
         log(bot, `Skipping block at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)} because it is ${block.name}.`);
         return false;
     }
+}
+/**
+ * S20c-2: the off-hand pickaxe into the main hand; whether it is held. #711 review 4: straight, never through an inventory
+ * slot first (no click leaves it outside both hands). #711 round 2 review 1: swapped with the held slot itself
+ * (moveSlotItem 45 <-> 36 + quickBarSlot): the held stack goes into the off hand, so withOffHandPickaxe (that stack against
+ * the main hand's before) swaps them back after the dig; bot.equip(off, 'hand') put the pickaxe into an empty or its
+ * rotating hotbar slot instead (the held slot moved, or with a full hotbar another stack went to the off hand: no put-back).
+ */
+async function offHandPickInHand(bot, off) {
+    const q = bot.quickBarSlot;
+    try {
+        if (typeof bot.moveSlotItem === 'function' && Number.isInteger(q) && q >= 0 && q <= 8) await bot.moveSlotItem(inv.OFF_HAND, 36 + q);
+        else await bot.equip(off, 'hand');
+    } catch { /* checked below */ }
+    return bot.heldItem?.name === off.name;
+}
+/**
+ * Whether the held item can dig the block by the pack's dig rule (bot.digTime finite, as hands.js); with no bot.digTime,
+ * vanilla canHarvest (#711 round 2 nit 3); unknown: yes.
+ */
+function heldDigs(bot, block) {
+    if (typeof bot.digTime !== 'function') {
+        try { return typeof block?.canHarvest !== 'function' || block.canHarvest(bot.heldItem ? bot.heldItem.type : null); } catch { return true; }
+    }
+    try { return Number.isFinite(bot.digTime(block)); } catch { return true; }
+}
+/** breakBlockAt's dig with the held item: the Tool Progression refusal said, false; true when dug. */
+async function digBlockAt(bot, block, x, y, z) {
+    try { await bot.dig(block, true); }
+    catch (err) {
+        const name = toolProgressionBlock(err);
+        if (!name) throw err;
+        log(bot, `Cannot break the block at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}: ${betterToolText(name, block)}`);
+        return false;
+    }
+    log(bot, `Broke ${block.name} at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)}.`);
     return true;
 }
 

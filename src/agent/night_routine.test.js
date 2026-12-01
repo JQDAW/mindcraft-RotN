@@ -4919,6 +4919,7 @@ test('#708 round 2 review 3: the repair\'s hit abort is remembered; mobReaching 
     const far = { id: 8, name: 'zombie', type: 'mob', position: new Vec3(2.5, 64, 0.5) }; // 2.0 off: out of its own reach
     bot.entities = { 1: bot.entity, 8: far };
     bot.lastDamageTime = Date.now() - 5000; // older than PROVOKED_MS
+    bot.lastMobHitAt = bot.lastDamageTime; // #708 round 5 nit 2: hurtRecently reads the record's mob hit
     bot.rotnRepairHitAt = Date.now() - 5000;
     assert.equal(mobReaching(bot), far, 'the repair\'s hit 5 s ago still counts');
     bot.rotnRepairHitAt = Date.now() - REPAIR_HIT.ms - 1;
@@ -4938,10 +4939,11 @@ async function recordDamage(bot) {
     bindDamageRecord(bot);
 }
 const hitTo = (bot, health) => { bot.health = health; bot.emit('health'); };
-async function repairAbort(t, hurt, { advanceMs = 0 } = {}) {
+async function repairAbort(t, hurt, { advanceMs = 0, before = null } = {}) {
     const zombie = { id: 7, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, 0.5) };
     const s = heldSetup({ plan: false, held: 'none' });
     await recordDamage(s.agent.bot);
+    before?.(s.agent.bot);
     s.o.mobInReach = () => zombie;
     s.o.repairBlocks = () => 4;
     const aborts = [];
@@ -4988,6 +4990,33 @@ test('#708 round 4 review 1: a hit of 6 while burning or poisoned stops the repa
     await breachAt(s);
     assert.deepEqual(aborts, ['hit by a zombie']);
     assert.equal(s.agent.bot.rotnRepairHitAt, undefined);
+});
+
+// #708 round 5 nit 1: the abort counts mob hits since the repair started (lastMobHitAt >= the tick's wall clock): a hit
+// before the repair, and none during it, leaves the repair going and is not remembered as the repair's hit.
+test('#708 round 5 nit 1: a mob hit before the repair started and none during it: the repair goes on, nothing remembered', async (t) => {
+    quiet(t);
+    const r = await repairAbort(t, () => {}, { before: (bot) => { hitTo(bot, 14); bot.lastMobHitAt = bot.lastDamageTime = Date.now() - 5000; } });
+    assert.deepEqual(r.aborts, [null], 'the health is below the start of the night, but no hit since the repair started');
+    assert.equal(r.at, undefined, 'not remembered');
+});
+
+// #708 round 5 nit 2: outside a repair, a 1-point tick (fire, poison) right after a mob's hit replaced lastDamageTaken
+// and hid the hit from hurtRecently; with a damage record it reads the record's last mob-like drop.
+test('#708 round 5 nit 2: hurtRecently with a damage record: a mob hit then a 1-point tick still counts; a tick alone or an old hit does not', async (t) => {
+    quiet(t);
+    const { hurtRecently, PROVOKED_MS } = await import('./library/threats.js');
+    const bot = { entity: { position: new Vec3(0.5, 64, 0.5) }, blockAt: () => ({ name: 'air' }) };
+    await recordDamage(bot);
+    hitTo(bot, 19);
+    assert.equal(hurtRecently(bot), false, 'a 1-point tick alone');
+    hitTo(bot, 13);
+    hitTo(bot, 12);
+    assert.equal(bot.lastDamageTaken, 1, 'the last drop is the tick');
+    assert.equal(hurtRecently(bot), true, 'the hit of 6 before the tick');
+    assert.equal(hurtRecently(bot, Date.now() + PROVOKED_MS + 1), false, 'past PROVOKED_MS');
+    bot.emit('death');
+    assert.equal(hurtRecently(bot), false, 'cleared at a death');
 });
 
 test('#708 round 4 review 1: soak 11 (A1) with a real damage record: the repair stops when the zombie in reach hits; the next tick decides again', async (t) => {

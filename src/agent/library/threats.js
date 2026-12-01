@@ -365,12 +365,20 @@ export function mobLikeHurt(bot) {
     const p = bot.entity?.position;
     const lava = (q) => /(^|:)(flowing_)?lava$/.test(bot.blockAt?.(q)?.name ?? '');
     if (p && (lava(p) || lava(p.offset(0, 1, 0)))) return false;
-    if (Number.isFinite(bot.oxygenLevel) && bot.oxygenLevel <= 0) return false; // drowning
+    // Drowning (1.12: 2 a second with no air left). #708 round 5 nit 4, by design: any drop while out of air is taken for
+    // drowning, a mob's real hit of exactly 2 too (it cannot be told from a drowning tick); a bigger hit while out of air
+    // is not counted either.
+    if (Number.isFinite(bot.oxygenLevel) && bot.oxygenLevel <= 0) return false;
     return true;
 }
 
-/** #708 review 4: the bot was hurt in the last withinMs (PROVOKED_MS), not by the world (a fall, starving), and by a hit a mob may have done (round 2 review 2). */
+/**
+ * #708 review 4: the bot was hurt in the last withinMs (PROVOKED_MS), not by the world (a fall, starving), and by a hit a
+ * mob may have done (round 2 review 2). #708 round 5 nit 2: with a damage record (damage_record's bot.lastMobHitAt), by
+ * the last mob-like drop itself: a 1-point tick (fire, poison) right after a hit replaced lastDamageTaken and hid the hit.
+ */
 export function hurtRecently(bot, now = Date.now(), withinMs = PROVOKED_MS) {
+    if (Number.isFinite(bot?.lastMobHitAt)) return bot.lastMobHitAt > 0 && now - bot.lastMobHitAt <= withinMs;
     return now - (bot?.lastDamageTime ?? -Infinity) <= withinMs && !worldDamage(bot) && mobLikeHurt(bot);
 }
 
