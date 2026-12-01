@@ -1,0 +1,501 @@
+{
+  "scenario": "g4-soak-2h",
+  "gate": "G4",
+  "title": "A 2-hour soak of the CX23 service: no crash, memory and hourly cost within the soak ADR's targets, the agenda done, eats when low, deaths reported",
+  "runId": "20261130t231530-f9dc1b",
+  "pass": false,
+  "checksPassed": true,
+  "gateValid": false,
+  "weakenedParams": [
+    "not a G4 acceptance run: (a) no ROTN_G4_ACCEPT marker (only the six step-7 runs, under the lead's written acceptance GO, set it); (d) no gate/ctl hash confirmation (it is part of ROTN_G4_ACCEPT)",
+    "a G4 run on the CX23 service (set-up S) is not an acceptance run: G4 evidence comes only from the step-7 acceptance runs (test/scenarios/g4/PLAN.md)"
+  ],
+  "verdict": "SMOKE-PASS (not a gate pass)",
+  "passed": 10,
+  "failed": 0,
+  "durationS": 7232,
+  "params": {
+    "bot": "<bot>",
+    "worldSeed": "1880465901402976865",
+    "durationMinutes": 120,
+    "sampleMinutes": 5,
+    "peakMemoryMaxMb": 850,
+    "usdPerHourMax": 0.05,
+    "foodFloor": 6,
+    "eatWithinMinutes": 5,
+    "trapMaxMinutes": 5,
+    "loginTimeoutMs": 240000,
+    "pollMs": 5000,
+    "logTail": 20000,
+    "consoleWaitS": 1
+  },
+  "checks": [
+    {
+      "check": "login_online",
+      "pass": true,
+      "detail": "<bot> joined; UUID <uuid-v4> (version 4, Mojang account)",
+      "readyToTry": "The bot logs in with its own account (online mode); on S from an inactive unit of this run's bot"
+    },
+    {
+      "check": "naming",
+      "pass": true,
+      "detail": "[naming]: 16 kinds, unknown 0, all real; entities: 1 kinds, unknown 0",
+      "readyToTry": "The bot's [naming] line near spawn shows RotN names: no unknown, numeric or placeholder ids (#2)"
+    },
+    {
+      "check": "no_crash",
+      "pass": true,
+      "detail": "120 min up, 25 samples, NRestarts 0 throughout, no agent exit",
+      "readyToTry": "Two hours with no crash: online to the end, no agent exit or restart, NRestarts unchanged (#7)"
+    },
+    {
+      "check": "peak_memory",
+      "pass": true,
+      "detail": "peak 641 MiB (target 850 MiB)",
+      "readyToTry": "Peak memory within the soak ADR's target (#7; ADR 0010: 850 MiB)"
+    },
+    {
+      "check": "usd_per_hour",
+      "pass": true,
+      "detail": "USD 0.014824/h (target 0.05; USD 0.029675 over 120 min, 119 completions)",
+      "readyToTry": "The LLM spend per hour within the soak ADR's target (#7; ADR 0010: USD 0.05 per hour)"
+    },
+    {
+      "check": "agenda_done",
+      "pass": true,
+      "detail": "\"agenda done\" within the soak",
+      "readyToTry": "The early-game agenda finishes from a fresh spawn (#4)"
+    },
+    {
+      "check": "food_floor",
+      "pass": true,
+      "detail": "lowest food 8 (floor 6; 123 food lines)",
+      "readyToTry": "The food level never falls below the floor (#5)"
+    },
+    {
+      "check": "ate_when_low",
+      "pass": true,
+      "detail": "ate after each of 8 low food line(s)",
+      "readyToTry": "When the food level is low, the bot eats (#5)"
+    },
+    {
+      "check": "deaths_reported",
+      "pass": true,
+      "detail": "no death",
+      "readyToTry": "Every death is reported (#5, as in #6)"
+    },
+    {
+      "check": "no_trap",
+      "pass": true,
+      "detail": "no trap span or enclosed shelter",
+      "readyToTry": "No trap underground or enclosed shelter over 5 minutes, and no death while trapped (the lead, after soak 17)"
+    }
+  ],
+  "notes": {
+    "worldSeed": "1880465901402976865",
+    "naming": {
+      "block": {
+        "line": "[naming] <bot> near spawn: 16 kinds; unknown 0; dirt:385 dynamictreesbop:leaves0:168 undergroundbiomes:sedimentary_stone:100 undergroundbiomes:metamorphic_stone:84 tallgrass:65 grass:53 dynamictrees:darkoakbranch:27 dynamictrees:birchbranch:12 mossy_cobblestone:11 double_plant:8 biomesoplenty:plant_0:3 osv:simpleores_copper_ore_undergroundbiomes_metamorphic_stone:3 pyrotech_compat:rock_igneous:2 brown_mushroom:1 dynamictrees:rootydirtspecies:1 rustic:chamomile:1",
+        "kinds": 16,
+        "unknown": 0,
+        "entries": [
+          {
+            "name": "dirt",
+            "count": 385
+          },
+          {
+            "name": "dynamictreesbop:leaves0",
+            "count": 168
+          },
+          {
+            "name": "undergroundbiomes:sedimentary_stone",
+            "count": 100
+          },
+          {
+            "name": "undergroundbiomes:metamorphic_stone",
+            "count": 84
+          },
+          {
+            "name": "tallgrass",
+            "count": 65
+          },
+          {
+            "name": "grass",
+            "count": 53
+          },
+          {
+            "name": "dynamictrees:darkoakbranch",
+            "count": 27
+          },
+          {
+            "name": "dynamictrees:birchbranch",
+            "count": 12
+          },
+          {
+            "name": "mossy_cobblestone",
+            "count": 11
+          },
+          {
+            "name": "double_plant",
+            "count": 8
+          },
+          {
+            "name": "biomesoplenty:plant_0",
+            "count": 3
+          },
+          {
+            "name": "osv:simpleores_copper_ore_undergroundbiomes_metamorphic_stone",
+            "count": 3
+          },
+          {
+            "name": "pyrotech_compat:rock_igneous",
+            "count": 2
+          },
+          {
+            "name": "brown_mushroom",
+            "count": 1
+          },
+          {
+            "name": "dynamictrees:rootydirtspecies",
+            "count": 1
+          },
+          {
+            "name": "rustic:chamomile",
+            "count": 1
+          }
+        ]
+      },
+      "entity": {
+        "line": "[naming] <bot> entities +240s: 1 kinds; unknown 0; zombieawareness:entityscent:1",
+        "secs": 240,
+        "kinds": 1,
+        "unknown": 0,
+        "entries": [
+          {
+            "name": "zombieawareness:entityscent",
+            "count": 1
+          }
+        ]
+      }
+    },
+    "loginRetry": {
+      "retried": false
+    },
+    "kicks": [],
+    "uuidVersion": 4,
+    "samples": [
+      {
+        "min": 0,
+        "memoryMb": 352,
+        "peakMb": 364,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 5.1,
+        "memoryMb": 482,
+        "peakMb": 482,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 10.1,
+        "memoryMb": 516,
+        "peakMb": 516,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 15.2,
+        "memoryMb": 569,
+        "peakMb": 570,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 20.2,
+        "memoryMb": 512,
+        "peakMb": 570,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 25.3,
+        "memoryMb": 521,
+        "peakMb": 570,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 30.4,
+        "memoryMb": 528,
+        "peakMb": 570,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 35.4,
+        "memoryMb": 528,
+        "peakMb": 570,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 40.5,
+        "memoryMb": 529,
+        "peakMb": 570,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 45.6,
+        "memoryMb": 541,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 50.6,
+        "memoryMb": 537,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 55.7,
+        "memoryMb": 545,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 60.8,
+        "memoryMb": 548,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 65.9,
+        "memoryMb": 548,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 70.9,
+        "memoryMb": 552,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 76,
+        "memoryMb": 553,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 81.1,
+        "memoryMb": 555,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 86.2,
+        "memoryMb": 608,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 91.2,
+        "memoryMb": 613,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 96.3,
+        "memoryMb": 613,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 101.4,
+        "memoryMb": 613,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 106.5,
+        "memoryMb": 613,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 111.5,
+        "memoryMb": 613,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 116.6,
+        "memoryMb": 613,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      },
+      {
+        "min": 120,
+        "memoryMb": 617,
+        "peakMb": 641,
+        "nRestarts": 0,
+        "state": "active"
+      }
+    ],
+    "logWindow": [
+      {
+        "files": "2026-11-30-1.log.gz,latest.log",
+        "markerFound": true,
+        "sessionMin": 46
+      }
+    ],
+    "journalCoverage": {
+      "complete": true,
+      "coveredMinutes": 120.1,
+      "minutes": 120.1
+    },
+    "nearbyBlocks": {
+      "names": [
+        "water",
+        "sand",
+        "mossy_cobblestone",
+        "undergroundbiomes:sedimentary_stone",
+        "dirt",
+        "undergroundbiomes:metamorphic_stone",
+        "grass",
+        "dynamictrees:trunkshell",
+        "double_plant",
+        "dynamictrees:rootydirt",
+        "dynamictrees:sprucebranch",
+        "tallgrass",
+        "biomesoplenty:plant_0",
+        "dynamictrees:leaves0",
+        "sand",
+        "water",
+        "water",
+        "dynamictrees:leaves0"
+      ],
+      "problems": []
+    },
+    "peakMemoryMb": 641,
+    "llmUsage": {
+      "calls": 119,
+      "usageLines": 119,
+      "unknown": 0,
+      "usd": 0.029675,
+      "minutes": 120,
+      "usdPerHour": 0.014824
+    },
+    "survival": {
+      "eats": 9,
+      "fights": 2,
+      "fightOutcomes": {
+        "killed": 1,
+        "stopped": 1
+      },
+      "flees": 5,
+      "foodLines": 123
+    },
+    "ateWhenLow": {
+      "low": 8,
+      "fed": 8,
+      "unfed": [],
+      "undecided": []
+    },
+    "deaths": {
+      "deaths": 0,
+      "reports": 0
+    },
+    "trapSpans": [],
+    "evidenceLogFiles": [
+      "2026-11-30-1.log.gz",
+      "latest.log"
+    ]
+  },
+  "botExitCode": null,
+  "botExitSignal": null,
+  "botStoppedByRunner": true,
+  "error": null,
+  "git": {
+    "sha": "d712ea50327081c410da849f522e297e39ff6e17",
+    "dirty": false,
+    "untracked": 0
+  },
+  "server": "mcr-test-20261130-230801",
+  "driver": "service frcfld via cx23-ctl",
+  "service": {
+    "goId": "G4-SOAK-21-20261130",
+    "startError": null,
+    "incident": null,
+    "stateUnknown": null
+  },
+  "g4Acceptance": {
+    "marker": null,
+    "unit": "frcfld",
+    "release": {
+      "tag": "rotn-v0.1.27",
+      "sha12": "d712ea503270",
+      "commit": "d712ea50327081c410da849f522e297e39ff6e17",
+      "source": "release line"
+    },
+    "fresh": {
+      "ok": true,
+      "why": "fresh: no earlier run, join or scenario; started once; world 5759 of at most 8913 ticks",
+      "facts": {
+        "starts": {
+          "starts": 1,
+          "files": 1
+        },
+        "gametime": 5759,
+        "createdAt": "2026-11-30T23:08:06.000Z",
+        "readAt": "2026-11-30T23:15:31.650Z"
+      }
+    },
+    "conditions": {
+      "a": {
+        "ok": false,
+        "why": "no ROTN_G4_ACCEPT marker (only the six step-7 runs, under the lead's written acceptance GO, set it)"
+      },
+      "b": {
+        "ok": true,
+        "why": "the S service frcfld via cx23-ctl"
+      },
+      "c": {
+        "ok": true,
+        "why": "rotn-v0.1.27 (d712ea50327081c410da849f522e297e39ff6e17), read from the journal (release line)"
+      },
+      "d": {
+        "ok": false,
+        "why": "no gate/ctl hash confirmation (it is part of ROTN_G4_ACCEPT)"
+      },
+      "e": {
+        "ok": true,
+        "why": "host confirmed (ROTN_SERVICE_GO); fresh: no earlier run, join or scenario; started once; world 5759 of at most 8913 ticks"
+      }
+    },
+    "valid": false,
+    "reasons": [
+      "(a) no ROTN_G4_ACCEPT marker (only the six step-7 runs, under the lead's written acceptance GO, set it)",
+      "(d) no gate/ctl hash confirmation (it is part of ROTN_G4_ACCEPT)"
+    ]
+  },
+  "batch": null
+}
