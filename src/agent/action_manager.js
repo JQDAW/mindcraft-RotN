@@ -143,6 +143,9 @@ export class ActionManager {
             // floor, library/movements.js): a new number at each start and at each end.
             const seqBot = this.agent.bot;
             if (seqBot) seqBot.rotnActionSeq = (seqBot.rotnActionSeq ?? 0) + 1;
+            // #713 review 4: the running action's label, for skills that act by it (shelter.buildShelter's stay under the
+            // night's off-hand labels, hands.keepsOffHand); cleared when the action's function ends.
+            if (seqBot) seqBot.rotnActionLabel = actionLabel;
 
             // timeout in minutes
             if (timeout > 0) {
@@ -159,6 +162,7 @@ export class ActionManager {
             try { await actionFn(); }
             finally {
                 if (seqBot) seqBot.rotnActionSeq = (seqBot.rotnActionSeq ?? 0) + 1; // soak 17 T: this action is over
+                if (seqBot && seqBot.rotnActionLabel === actionLabel) seqBot.rotnActionLabel = null;
                 await handsAfter(bot, actionLabel, { interruptedBy: this.interruptedBy });
             }
 

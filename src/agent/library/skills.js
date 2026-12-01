@@ -131,17 +131,27 @@ export async function withOffHandPickaxe(bot, fn) {
                     await bot.equip(it, 'off-hand');
                     console.log(`[hands] the ${name} back in the off hand after the dig (a death keeps the off hand)`);
                 } catch (err) { console.warn(`[hands] the ${name} could not go back into the off hand (${err?.message ?? err})`); }
-            } else if (now && !bot.heldItem && typeof bot.moveSlotItem === 'function' && Number.isInteger(bot.quickBarSlot)) {
-                // #711 round 3 nit 1 (S21-pre): the pickaxe broke in the dig (it was swapped into the held slot): the main
-                // hand's stack from before, now in the off hand, goes back into the held slot (the main hand was empty till
-                // handsAfter's re-arm).
-                try {
-                    await bot.moveSlotItem(inv.OFF_HAND, 36 + bot.quickBarSlot);
-                    console.log(`[hands] the ${name} broke in the dig: the ${now.name} back in the main hand`);
-                } catch (err) { console.warn(`[hands] the ${now.name} could not go back into the main hand (${err?.message ?? err})`); }
             }
+            // #711 round 3 nit 1 (S21-pre): the pickaxe broke in the dig (it was swapped into the held slot), so the main hand
+            // is empty till handsAfter's re-arm: the main hand's stack from before goes back into the held slot, from the off
+            // hand, or (#713 review 2: a spare pickaxe of the same name was equipped above) from the spare's old slot. Only
+            // into an empty held slot (#713 review 1: the dig's drop may have refilled it).
+            await heldStackBack(bot, mainBefore, name);
         }
     }
+}
+/** withOffHandPickaxe's step for a pickaxe that broke in the dig: mainBefore's stack back into the empty held slot. */
+async function heldStackBack(bot, mainBefore, name) {
+    if (bot.heldItem || !mainBefore || typeof bot.moveSlotItem !== 'function' || !Number.isInteger(bot.quickBarSlot)) return;
+    const held = 36 + bot.quickBarSlot;
+    const off = inv.offHand(bot);
+    const from = off && inv.sameStack(off, mainBefore) ? inv.OFF_HAND
+        : inv.view(bot).usable.find(i => i.slot !== held && inv.sameStack(i, mainBefore))?.slot ?? null;
+    if (from == null) return;
+    try {
+        await bot.moveSlotItem(from, held);
+        console.log(`[hands] the ${name} broke in the dig: the ${mainBefore.name} back in the main hand`);
+    } catch (err) { console.warn(`[hands] the ${mainBefore.name} could not go back into the main hand (${err?.message ?? err})`); }
 }
 /**
  * #657 review 1: what rearmWeapon would do now, without a click: {moves: [{item, dest, what}], ok}, from its own

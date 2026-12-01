@@ -64,12 +64,76 @@ test('#711 round 3 nit 1: the off-hand pickaxe breaks in the dig: the club (held
     assert.equal(k.bot.heldItem?.name, 'spartanweaponry:club_wood');
 });
 
-// #711 finding 3: every night repair of the shelter (buildShelter with site: n.site: the breach repair, the morning seal,
-// the close-quarters seal) passes stay, so none walks back with the pickaxe in the off hand.
-test('#711 finding 3: every buildShelter call on n.site in night_routine.js passes stay: true', async () => {
-    const { readFile } = await import('node:fs/promises');
-    const src = await readFile(new URL('./night_routine.js', import.meta.url), 'utf8');
-    const calls = src.match(/ops\.buildShelter\(bot, \{ site: n\.site[^)]*\}\)/g) ?? [];
-    assert.equal(calls.length, 3, calls.join('\n'));
-    for (const c of calls) assert.match(c, /\bstay: true\b/, c);
+// #713 review 1: the held slot refilled by the dig's drop (the pickaxe broke, the cobblestone went into the held slot): no
+// move (the club stays in the off hand; handsAfter re-arms).
+test('#713 review 1: the pickaxe broke and the dig\'s drop refilled the held slot: nothing is moved', async (t) => {
+    quiet(t);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'cobblestone' }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['spartanweaponry:club_wood', 1] } });
+    useRegistry(t, w.bot);
+    w.bot.tool.equipForBlock = async () => {};
+    const dig = w.bot.dig;
+    w.bot.dig = async (block, ...rest) => { const r = await dig.call(w.bot, block, ...rest); w.bot.inventory.slots[36] = w.stack('cobblestone', 1, 0, 36); return r; };
+    const moves = [];
+    const move = w.bot.moveSlotItem;
+    w.bot.moveSlotItem = (from, to) => { moves.push([from, to]); return move.call(w.bot, from, to); };
+    assert.equal(await skills.breakBlockAt(w.bot, 0, 65, 0), true);
+    assert.deepEqual(moves, [[SLOT.OFF_HAND, 36]], 'only the swap in for the dig');
+    assert.equal(w.bot.heldItem?.name, 'cobblestone');
+    assert.equal(w.bot.inventory.slots[SLOT.OFF_HAND]?.name, 'spartanweaponry:club_wood');
+});
+
+// #713 review 2: a spare pickaxe of the same name: it goes to the off hand (the club to the spare's old slot), then the club
+// back into the empty held slot.
+test('#713 review 2: the pickaxe broke and a spare of the same name is carried: the spare in the off hand, the club held again', async (t) => {
+    const lines = [];
+    quiet(t, lines);
+    const w = fakeWorld({ at: new Vec3(0, 64, 0), set: { '0,65,0': 'cobblestone' }, slots: { [SLOT.OFF_HAND]: ['stone_pickaxe', 1], 36: ['spartanweaponry:club_wood', 1], 20: ['stone_pickaxe', 1] } });
+    useRegistry(t, w.bot);
+    w.bot.tool.equipForBlock = async () => {};
+    const dig = w.bot.dig;
+    w.bot.dig = async (block, ...rest) => { const r = await dig.call(w.bot, block, ...rest); w.bot.inventory.slots[36] = null; return r; };
+    assert.equal(await skills.breakBlockAt(w.bot, 0, 65, 0), true);
+    assert.equal(w.bot.inventory.slots[SLOT.OFF_HAND]?.name, 'stone_pickaxe', 'the spare in the off hand');
+    assert.equal(w.bot.heldItem?.name, 'spartanweaponry:club_wood', 'the club held again');
+    assert.equal(w.bot.inventory.slots[20] ?? null, null);
+    assert.ok(lines.includes('[hands] the stone_pickaxe broke in the dig: the spartanweaponry:club_wood back in the main hand'), lines.join('\n'));
+});
+
+// #713 review 3: the stay check comes right after the plan: an out-of-cell bot with no blocks gets outOfCell (not a shortage
+// refusal, which the night routine would read as a stall), and nothing is crafted first.
+test('#713 review 3: out of the cell with no blocks and no pickaxe: outOfCell before any craft or shortage refusal', async (t) => {
+    quiet(t);
+    const w = fakeWorld({ at: new Vec3(3, 64, 0), slots: { 36: ['stick', 1] }, timeOfDay: 13000 });
+    useRegistry(t, w.bot);
+    const crafts = [];
+    const r = await buildShelter(w.bot, { site: new Vec3(0, 64, 0), keepSoft: true, stay: true, craft: (...a) => { crafts.push(a); return Promise.resolve(false); } });
+    assert.equal(r.outOfCell, true, JSON.stringify(r));
+    assert.deepEqual(crafts, []);
+});
+
+// #713 review 4: buildShelter sets stay itself when the running action keeps the pickaxe in the off hand (action_manager's
+// bot.rotnActionLabel in hands.KEEP_OFF_HAND), whoever called it; under another label it walks as before.
+test('#713 review 4: through ActionManager, a repair label makes buildShelter stay with no stay option; another label walks', async (t) => {
+    quiet(t);
+    const { ActionManager } = await import('./action_manager.js');
+    const { REPAIR_LABEL } = await import('./library/night.js');
+    const run = async (label) => {
+        const w = fakeWorld({ at: new Vec3(3, 64, 0), slots: { 36: ['cobblestone', 64], 37: ['stone_pickaxe', 1] }, timeOfDay: 13000 });
+        __setRegistryForTest(w.bot.registry);
+        let walks = 0;
+        const getPathTo = w.bot.pathfinder.getPathTo;
+        w.bot.pathfinder.getPathTo = (...a) => { walks++; return getPathTo.apply(w.bot.pathfinder, a); };
+        const manager = new ActionManager({ bot: w.bot, clearBotLogs() {}, cleanKill() {} });
+        let r = null;
+        await manager.runAction(label, async () => { r = await buildShelter(w.bot, { site: new Vec3(0, 64, 0), keepSoft: true }); }, { timeout: 0 });
+        return { r, walks, after: w.bot.rotnActionLabel };
+    };
+    t.after(() => __setRegistryForTest(null));
+    const repair = await run(REPAIR_LABEL);
+    assert.equal(repair.r?.outOfCell, true, JSON.stringify(repair.r));
+    assert.equal(repair.walks, 0);
+    assert.equal(repair.after, null, 'the label cleared after the action');
+    const other = await run('action:buildShelter');
+    assert.notEqual(other.r?.outOfCell, true);
+    assert.ok(other.walks > 0, 'another label: the walk as before');
 });

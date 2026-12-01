@@ -54,6 +54,8 @@ function watchToolBreak(bot, tool, block) {
 // cobble in an open cell stayed). S20c-2: breakBlockAt takes the off-hand pickaxe itself for a block nothing in items()
 // can harvest and puts it back right after, so the repair keeps it too (a death mid repair lost it, as on develop).
 export const KEEP_OFF_HAND = new Set([REPAIR_LABEL, BACK_AWAY_LABEL, BURROW_LABEL, POCKET_LABEL]);
+/** #713 review 4: whether the running action (action_manager's bot.rotnActionLabel) keeps the pickaxe in the off hand. */
+export const keepsOffHand = (bot) => KEEP_OFF_HAND.has(bot?.rotnActionLabel);
 
 export function handsBefore(bot, label = 'an action') {
     if (!inv.slotCount(bot)) return null;
