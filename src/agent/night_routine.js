@@ -1834,6 +1834,10 @@ export function nightTick(agent, { now = Date.now(), ops = NIGHT_OPS } = {}) {
                 bot.rotnSheltered = true;
                 // Gate2 B: where the bot was and what it stood on, for the line if it is ever out of it.
                 n.closedOn = { at: exactAt(bot), floor: bot.blockAt?.(r.feet.offset(0, -1, 0))?.name ?? 'unknown' };
+                // Soak 21 S21a (2): which try closed it and what it placed, in the journal (driver.log 1731: try 2 closed the two
+                // trunk-shell cells with igneous cobble at 23:31:11, and only "in the shelter" said so; the routine logs a
+                // try only when it fails).
+                console.log(`[night] ${pit ? 'the hole shelter' : `shelter try ${n.attempts + 1} of ${BUILD_ATTEMPTS}`} closed the shelter at ${at(r.feet)}: placed ${r.placed ?? 0}${r.line ? ` (${r.line})` : ''}`);
                 line(agent, `[night] in the shelter at ${at(r.feet)} until morning`);
                 return;
             }

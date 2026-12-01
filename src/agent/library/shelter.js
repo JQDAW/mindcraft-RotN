@@ -248,6 +248,12 @@ export function siteProblem(bot, feet, { occupied = false, tolerateBody = false 
         if (!b) return found(q, b, 'not loaded', 'unloaded');
         const hazard = hazardOf(b);
         if (hazard) return found(q, b, `${hazard} in the walls or roof`, 'hazard');
+        // Soak 21 S21a (2; driver.log 1718-1731, 23:30:24-37): a new site whose walls or roof hold a tree part (a Dynamic
+        // Trees trunk shell, branch or leaves) is no site, as firmFloor for the floor: the build broke the two trunk shells
+        // at -102, 68/69, -30 (breaking a shell passes the break to the thick trunk: the tree is felled, rotn-data #332), they
+        // stayed until the server cleared them, and try 1 failed with both cells open. Not for the shelter the bot is in
+        // (occupied: a repair keeps what it has).
+        if (!occupied && isTreePart(b)) return found(q, b, 'part of a tree in the walls or roof: breaking it fells the tree', 'tree');
     }
     return null;
 }
@@ -315,6 +321,7 @@ export function siteRefusal(bot, feet, need, { handExit = false } = {}) {
         if (!problem) return 'no site';
         if (problem.kind === 'hazard') return 'fire or lava';
         if (problem.kind === 'unloaded') return 'not loaded';
+        if (problem.kind === 'tree') return 'a tree part in the walls';
         if (problem.pos.y < Math.floor(feet.y)) return 'no firm floor';
         return isLiquid(bot.blockAt(problem.pos)) ? `${/lava/.test(problem.block) ? 'lava' : 'water'} in the space` : 'space not free';
     }

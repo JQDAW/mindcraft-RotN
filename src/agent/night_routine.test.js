@@ -5071,3 +5071,17 @@ test('#711 finding 3 (S21-pre): the night repairs pass stay; pushed out of the c
     await settle(s.agent);
     assert.ok(s.agent.chat.includes('[night] no longer in the shelter at 0, 64, 0: building a new one'), s.agent.chat.join('\n'));
 });
+
+// Soak 21 S21a (2; driver.log 1731): a try that closed the shelter said only "in the shelter … until morning" (try 2
+// closed the trunk-shell cells with igneous cobble, and the journal never named the try): now one journal line names it.
+test('S21a (2): the try that closes the shelter is named in the journal, with what it placed', async (t) => {
+    const lines = [];
+    t.mock.method(console, 'log', (...a) => lines.push(a.join(' ')));
+    t.mock.method(console, 'warn', () => {});
+    const s = heldSetup();
+    nightTick(s.agent, { now: 0, ops: s.o });
+    await settle(s.agent);
+    assert.equal(nightState(s.agent).state, 'inside');
+    assert.ok(lines.includes('[night] shelter try 1 of 3 closed the shelter at 0, 64, 0: placed 1 (Shelter closed)'), lines.join('\n'));
+    assert.ok(s.agent.chat.includes('[night] in the shelter at 0, 64, 0 until morning'));
+});

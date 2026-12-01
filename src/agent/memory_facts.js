@@ -32,6 +32,11 @@ export const MEMORY_FACTS = {
     // failuresChars in all (not a count: three newer search misses pushed the ewe out of a 3-entry list).
     failuresStored: 12, failuresChars: 600, failureHoldMs: 5 * 60_000,
     failureWhyMax: 100, failureCmdMax: 60, failureLineMax: 120, // #637 review 2: a line each
+    // Soak 21 S21a (1): a merged repeat keeps the earlier places of the last placesMs (at most placesKept, 2 or more blocks
+    // apart): 00:01:40's facts showed only the newest !forage miss, not the empty spot ~10 blocks off from 2 min before.
+    // Shown only for the commands whose place is the news (placesShownFor: a forage miss marks an area); every other merged
+    // line keeps its length (the failuresChars budget: soak 18 S18a B's pin).
+    placesMs: 10 * 60_000, placesKept: 3, placesShownFor: ['!forage'],
     // Soak 18 B (dl:2154: five failures 1-3 min old filled the 600 chars; the sword craft and the tinder collect, 36 min
     // old, were stored but not shown): a failure past failureHoldMs gets a why of shortWhyMax; at most stickyMax sticky
     // failures (their target named in the goal, returned to, or decided on) are placed first. touches: the targets of
@@ -87,7 +92,20 @@ export function recordFailure(facts, { cmd, why, code = null, pos = null, at: wh
     const list = facts.failures ?? [];
     const key = (e) => `${e.cmd}\u0000${e.code ? `code:${e.code}` : `why:${e.why}`}`;
     const i = list.findLastIndex(e => key(e) === key(entry) && when - e.at < MEMORY_FACTS.failureHoldMs);
-    if (i >= 0) entry.count = (list[i].count ?? 1) + 1;
+    if (i >= 0) {
+        entry.count = (list[i].count ?? 1) + 1;
+        // Soak 21 S21a (1): the merged entry's places, newest last: the earlier ones of the last placesMs, each 2 or more
+        // blocks from a newer one (the new place included).
+        const prev = list[i];
+        const earlier = [...(prev.places ?? []), ...(isPos(prev.pos) ? [{ pos: prev.pos, at: prev.at }] : [])]
+            .filter(pl => isPos(pl?.pos) && Number.isFinite(pl.at) && when - pl.at < MEMORY_FACTS.placesMs);
+        const kept = [];
+        for (const pl of earlier.slice().reverse()) {
+            const apart = (q) => Math.hypot(q.x - pl.pos.x, q.y - pl.pos.y, q.z - pl.pos.z) >= 2;
+            if ((!entry.pos || apart(entry.pos)) && kept.every(k => apart(k.pos))) kept.push(pl);
+        }
+        if (kept.length) entry.places = kept.slice(0, MEMORY_FACTS.placesKept).reverse();
+    }
     const rest = i >= 0 ? [...list.slice(0, i), ...list.slice(i + 1)] : list;
     facts.failures = [...rest, entry].slice(-MEMORY_FACTS.failuresStored);
 }
@@ -291,7 +309,12 @@ function failureLines(facts, here, now, goal = null) {
     // #650 review (the lead): the why is clipped, never the "(N min ago at ...)" suffix: the model keeps the time.
     // Soak 18 B: a failure past failureHoldMs gets a short why (shortWhyMax), so more of them fit.
     const line = (e) => {
-        const suffix = ` (${ago(now - e.at)}${e.pos ? ` at ${at(e.pos)}${here ? `, ${bearing(here, e.pos)}` : ''}` : ''})`;
+        // Soak 21 S21a (1): a merged repeat's earlier places (of the last placesMs), newest first, after the newest one.
+        const where = (pos) => ` at ${at(pos)}${here ? `, ${bearing(here, pos)}` : ''}`;
+        const shown = MEMORY_FACTS.placesShownFor.some(c => e.cmd === c || e.cmd.startsWith(`${c}(`));
+        const before = (shown ? e.places ?? [] : []).filter(pl => isPos(pl?.pos) && now - pl.at < MEMORY_FACTS.placesMs).slice().reverse()
+            .map(pl => `${ago(now - pl.at)}${where(pl.pos)}`);
+        const suffix = ` (${ago(now - e.at)}${e.pos ? where(e.pos) : ''}${before.length ? `; before: ${before.join('; ')}` : ''})`;
         const head = `${e.cmd}${e.count > 1 ? ` x${e.count}` : ''}: `; // round 17 K: a repeat within 5 min
         // #652 nit: at least 10 chars of why, so with a long command and place the line may pass failureLineMax a little.
         const room = Math.max(10, MEMORY_FACTS.failureLineMax - head.length - suffix.length);

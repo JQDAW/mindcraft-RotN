@@ -213,20 +213,25 @@ export const FORAGE_AGAIN = { ms: 10 * 60_000 };
 
 /**
  * !forage's canRun: within the radius of a spot where a forage (the model's, the hunger mode's or the food run's:
- * forageNearby sets bot.rotnForageMiss) found nothing in the last FORAGE_AGAIN.ms. The model only: a task giver's
- * !forage runs.
+ * forageNearby keeps them in bot.rotnForageMisses, the newest also as bot.rotnForageMiss) found nothing in the last
+ * FORAGE_AGAIN.ms. The model only: a task giver's !forage runs. Soak 21 S21a (1): any such spot, not only the newest
+ * (00:01:40 foraged ~10 blocks from the 23:59:20 miss after a miss 45 blocks off at 00:00:13); the newest one in range
+ * is named.
  */
 export function forageCanRun(agent, context = null) {
     if (context?.sender) return null;
     const bot = agent?.bot;
-    const miss = bot?.rotnForageMiss;
     const here = bot?.entity?.position;
-    if (!miss?.pos || !here || !Number.isFinite(miss.at)) return null;
-    const age = Date.now() - miss.at;
-    if (age >= FORAGE_AGAIN.ms) return null;
+    if (!here) return null;
+    const now = Date.now();
+    const list = Array.isArray(bot?.rotnForageMisses) ? [...bot.rotnForageMisses] : [];
+    if (bot?.rotnForageMiss && !list.includes(bot.rotnForageMiss)) list.push(bot.rotnForageMiss);
+    const near = list.filter(m => m?.pos && Number.isFinite(m.at) && now - m.at < FORAGE_AGAIN.ms
+        && Math.hypot(here.x - m.pos.x, here.y - m.pos.y, here.z - m.pos.z) < (m.radius ?? 24));
+    if (!near.length) return null;
+    const miss = near.reduce((a, b) => (b.at > a.at ? b : a));
+    const age = now - miss.at;
     const radius = miss.radius ?? 24;
-    const d = Math.hypot(here.x - miss.pos.x, here.y - miss.pos.y, here.z - miss.pos.z);
-    if (d >= radius) return null;
     const ago = age < 60_000 ? `${Math.max(1, Math.round(age / 1000))} s ago` : `${Math.round(age / 60_000)} min ago`;
     return { code: 'foraged-here', why: `Not foraging: you foraged within ${radius} blocks of here ${ago} and found nothing ripe; it does not grow back that fast. Go ${radius} or more blocks away first, or hunt (!searchForEntity).` };
 }
